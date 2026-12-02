@@ -3,9 +3,7 @@ use std::str::FromStr;
 use indoc::formatdoc;
 use stackable_operator::{
     constant,
-    product_logging::framework::{
-        create_vector_shutdown_file_command, remove_vector_shutdown_file_command,
-    },
+    product_logging::framework::manage_vector_shutdown_file_command,
     shared::time::Duration,
     utils::COMMON_BASH_TRAP_FUNCTIONS,
     v2::{builder::pod::container::EnvVarName, product_logging::framework::STACKABLE_LOG_DIR},
@@ -58,7 +56,7 @@ pub fn broker_kafka_container_commands(
 ) -> String {
     formatdoc! {"
         {COMMON_BASH_TRAP_FUNCTIONS}
-        {remove_vector_shutdown_file_command}
+        {manage_vector_shutdown_file_command}
         prepare_signal_handlers
         mkdir --parents \"${file_log_directory}\" || true
         containerdebug --output={STACKABLE_LOG_DIR}/containerdebug-state.json --loop &
@@ -69,11 +67,9 @@ pub fn broker_kafka_container_commands(
         {broker_start_command}
 
         wait_for_termination $!
-        {create_vector_shutdown_file_command}
         ",
-        remove_vector_shutdown_file_command = remove_vector_shutdown_file_command(STACKABLE_LOG_DIR),
+        manage_vector_shutdown_file_command = manage_vector_shutdown_file_command(STACKABLE_LOG_DIR),
         file_log_directory = FILE_LOG_DIRECTORY.as_ref(),
-        create_vector_shutdown_file_command = create_vector_shutdown_file_command(STACKABLE_LOG_DIR),
         set_realm_env = export_kerberos_realm_command(kafka_security).unwrap_or_default(),
         import_opa_tls_cert = copy_opa_tls_cert_command(kafka_security),
         broker_start_command = broker_start_command(kraft_mode),
@@ -152,7 +148,7 @@ pub fn controller_kafka_container_command(
 ) -> String {
     formatdoc! {"
         {COMMON_BASH_TRAP_FUNCTIONS}
-        {remove_vector_shutdown_file_command}
+        {manage_vector_shutdown_file_command}
         prepare_signal_handlers
         mkdir --parents \"${file_log_directory}\" || true
         containerdebug --output={STACKABLE_LOG_DIR}/containerdebug-state.json --loop &
@@ -174,9 +170,8 @@ pub fn controller_kafka_container_command(
         bin/kafka-server-start.sh /tmp/{properties_file} &
 
         wait_for_termination $!
-        {create_vector_shutdown_file_command}
         ",
-        remove_vector_shutdown_file_command = remove_vector_shutdown_file_command(STACKABLE_LOG_DIR),
+        manage_vector_shutdown_file_command = manage_vector_shutdown_file_command(STACKABLE_LOG_DIR),
         file_log_directory = FILE_LOG_DIRECTORY.as_ref(),
         import_opa_tls_cert = copy_opa_tls_cert_command(kafka_security),
         derive_pod_index = DERIVE_POD_INDEX,
@@ -186,7 +181,6 @@ pub fn controller_kafka_container_command(
         admin_client_source = ADMIN_CLIENT_PROPERTIES_SOURCE_PATH,
         admin_client_config = ADMIN_CLIENT_PROPERTIES_PATH,
         quorum_format_flag = controller_quorum_format_flag(bootstrap_node_id),
-        create_vector_shutdown_file_command = create_vector_shutdown_file_command(STACKABLE_LOG_DIR)
     }
 }
 

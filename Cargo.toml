@@ -10,14 +10,14 @@ edition = "2024"
 repository = "https://github.com/stackabletech/kafka-operator"
 
 [workspace.dependencies]
-stackable-operator = { git = "https://github.com/stackabletech/operator-rs.git", tag = "stackable-operator-0.122.0", features = ["agent", "crds", "webhook"] }
+stackable-operator = { git = "https://github.com/stackabletech/operator-rs.git", tag = "stackable-operator-0.123.0", features = ["agent", "crds", "webhook"] }
 stackable-kafka-admin = { path = "rust/kafka-admin" }
 stackable-kafka-shared = { path = "rust/shared" }
 
 anyhow = "1.0"
 axum = "0.8"
-base64 = "0.22"
-built = { version = "0.8", features = ["chrono", "git2"] }
+base64 = "0.23"
+built = { version = "0.9", features = ["jiff", "git2"] }
 bytes = "1.12"
 clap = "4.6"
 const_format = "0.2"
@@ -27,7 +27,7 @@ kafka-protocol = { version = "0.18", default-features = false, features = ["brok
 # Enables `Controller::watches_stream`. The version must match the kube re-exported by stackable-operator, which leaves the feature off on purpose.
 kube-runtime = { version = "*", default-features = false, features = ["unstable-runtime-stream-control"] }
 regex = "1.13"
-rstest = "0.28"
+rstest = "0.29"
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 semver = "1.0"
 serde = { version = "1.0", features = ["derive"] }
