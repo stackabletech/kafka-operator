@@ -1496,9 +1496,16 @@ mod tests {
     }
 
     /// An invalid `containerdebug` config fails the validation, naming the role and role group.
-    #[test]
-    fn zero_containerdebug_interval_fails_validation() {
-        let kafka = minimal_kafka(
+    /// Brokers and controllers are validated in separate functions, so both are covered.
+    #[rstest]
+    #[case::controllers("controllers", "brokers", "controller")]
+    #[case::brokers("brokers", "controllers", "broker")]
+    fn zero_containerdebug_interval_fails_validation(
+        #[case] invalid_role: &str,
+        #[case] valid_role: &str,
+        #[case] role_name: &str,
+    ) {
+        let kafka = minimal_kafka(&format!(
             r#"
             apiVersion: kafka.stackable.tech/v1alpha1
             kind: KafkaCluster
@@ -1511,19 +1518,19 @@ mod tests {
                 productVersion: 3.9.2
               clusterConfig:
                 metadataManager: KRaft
-              controllers:
+              {invalid_role}:
                 config:
                   containerdebug:
                     interval: 0s
                 roleGroups:
                   default:
                     replicas: 1
-              brokers:
+              {valid_role}:
                 roleGroups:
                   default:
                     replicas: 1
-            "#,
-        );
+            "#
+        ));
 
         let Err(error) = validate_with_operator_image(&kafka, None) else {
             panic!("the validation should fail");
@@ -1538,8 +1545,8 @@ mod tests {
         assert_eq!(
             chain,
             [
-                r#"invalid containerdebug config of controller role group "default""#,
-                "the containerdebug interval must not be zero",
+                format!(r#"invalid containerdebug config of {role_name} role group "default""#),
+                "the containerdebug interval must not be zero".to_owned(),
             ]
         );
     }
