@@ -9,7 +9,18 @@ All notable changes to this project will be documented in this file.
 - Getting started guide uses a KRaft cluster instead of ZooKeeper and declares its topic with a
   KafkaTopic managed by the agent ([#1079]).
 
+### Fixed
+
+- The Kafka broker and controller containers now exit with Kafka's exit status instead of always `0`
+  ([#1085]).
+- A `KafkaCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
+  crashes the operator. Resolving the product image panicked when it truncated the version label
+  at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
+  stopped the reconciliation of every Kafka cluster until the object was deleted. The object
+  is now rejected with a reconciliation error ([#1085]).
+
 [#1079]: https://github.com/stackabletech/kafka-operator/pull/1079
+[#1085]: https://github.com/stackabletech/kafka-operator/pull/1085
 
 ## [26.11.0] - 2026-11-20
 
