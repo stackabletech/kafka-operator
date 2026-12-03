@@ -8,11 +8,16 @@ All notable changes to this project will be documented in this file.
 
 - Getting started guide uses a KRaft cluster instead of ZooKeeper and declares its topic with a
   KafkaTopic managed by the agent ([#1079]).
+- Bump `stackable-operator` to 0.123.0 ([#1085]).
 
 ### Fixed
 
-- The Kafka broker and controller containers now exit with Kafka's exit status instead of always `0`
-  ([#1085]).
+- Fresh clusters created with `clusterOperation.reconciliationPaused` set to `true` no longer put
+  the operator into an endless reconciliation loop ([#1085]).
+- The Kafka broker and controller containers now report the exit status of the Kafka process.
+  Previously the status was discarded and the containers always exited `0`, so a crashed Kafka was
+  reported to Kubernetes as a clean exit. A container terminated by `SIGTERM` on Pod deletion now
+  reports `143`, which `kubectl` shows as `Reason: Error` ([#1085]).
 - A `KafkaCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
   crashes the operator. Resolving the product image panicked when it truncated the version label
   at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
