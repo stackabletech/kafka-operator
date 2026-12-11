@@ -14,7 +14,7 @@ dimensions:
 tasks:
   - id: setup
     steps:
-      - manifests: limit-range.yaml
+      - manifests: ../limit-range.yaml
       - manifests: fixtures.yaml
 
   - id: install-vector-aggregator
@@ -48,7 +48,7 @@ tasks:
     needs: [setup]
     timeout: 5m
     steps:
-      - manifests: test-helper.yaml
+      - manifests: ../test-helper.yaml
 
   - id: check-metrics
     needs: [install-kafka, test-helper]
@@ -72,7 +72,7 @@ tasks:
     needs: [install-kafka, test-helper]
     timeout: 5m
     steps:
-      - check: {program: test_log_aggregation.py, pod: test-helper-0}
+      - check: {program: "{{ test_dir }}/test_log_aggregation.py", pod: test-helper-0}
 
   - id: tls-client
     needs: [install-kafka]
@@ -92,15 +92,15 @@ tasks:
     vars:
       bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
     steps:
-      - check: {program: ../tls_client.sh, pod: tls-client-0, args: ["{{ vars.bootstrap }}", round-trip]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", round-trip]}
       # `bad_certificate` is what TLS 1.2 sends instead of `certificate_required`.
-      - check: {program: ../tls_client.sh, pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-without-cert]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-without-cert]}
         rejected: {$jig/regex: '.*Received fatal alert: (certificate_required|bad_certificate).*'}
         control: {args: ["{{ vars.bootstrap }}", list]}
-      - check: {program: ../tls_client.sh, pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-untrusted-cert]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-untrusted-cert]}
         rejected: {$jig/regex: '.*Received fatal alert: (certificate_unknown|bad_certificate|unknown_ca).*'}
         control: {args: ["{{ vars.bootstrap }}", list]}
-      - check: {program: ../tls_client.sh, pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-by-ip]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-by-ip]}
         rejected: No subject alternative names matching IP address
         control: {args: ["{{ vars.bootstrap }}", list]}
 

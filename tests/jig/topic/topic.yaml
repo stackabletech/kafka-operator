@@ -126,13 +126,14 @@ tasks:
     timeout: 5m
     steps:
       - manifests: throttled.yaml
-      # The conditions above say the agent has looked at the KafkaTopic, so the topic would be there
-      # by now.
-      - run:
+      # The conditions above say the agent has looked at the KafkaTopic. Held, because a topic it
+      # wrongly created anyway could still be on its way into Kafka's metadata.
+      - check:
           program: "{{ test_dir }}/topic.sh"
           pod: test-kafka-broker-default-0
           container: kafka
           args: [unlisted, throttled]
+        remains: 30s
 
   - id: adopt-foreign-topic
     needs: [invalid-spec]
@@ -215,12 +216,14 @@ tasks:
           metadata:
             name: orders-copy
       - manifests: orders-copy-gone.yaml
-      # orders-copy had `deletionPolicy: Delete`, but no finalizer, so the topic stays.
-      - run: &orders-listed
+      # orders-copy had `deletionPolicy: Delete`, but no finalizer, so the topic stays. Held, because
+      # Kafka deletes a topic asynchronously and a wrong deletion would land after a single look.
+      - check: &orders-listed
           program: "{{ test_dir }}/topic.sh"
           pod: test-kafka-broker-default-0
           container: kafka
           args: [listed, orders]
+        remains: 30s
 
   # orders has the default deletion policy Retain, legacy has Delete.
   - id: delete-topics
@@ -248,7 +251,8 @@ tasks:
           metadata:
             name: defaults
       - manifests: topics-gone.yaml
-      - run: *orders-listed
+      - check: *orders-listed
+        remains: 30s
       # `check:`: Kafka deletes a topic asynchronously, after the agent asked for it.
       - check:
           program: "{{ test_dir }}/topic.sh"

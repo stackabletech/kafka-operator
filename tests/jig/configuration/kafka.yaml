@@ -83,17 +83,20 @@ status:
   readyReplicas: 1
   replicas: 1
 ---
-# The claim the volume was created from, bound at the size the template asks for.
+# The claim the volume was created from asks for the template's size and is bound. Not
+# `status.capacity`: a provisioner with a minimum volume size reports more than was asked for.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: log-dirs-test-kafka-{{ row.name }}-default-0
   labels:
     jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: {{ row.log_dirs }}
 status:
   phase: Bound
-  capacity:
-    storage: {{ row.log_dirs }}
 {%- endfor %}
 ---
 apiVersion: kafka.stackable.tech/v1alpha1

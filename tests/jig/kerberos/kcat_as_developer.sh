@@ -39,7 +39,7 @@ case $check in
       exit 1
     fi
     # A new group per call, so the record is found from the beginning whatever ran before.
-    received=$(kcat -F "$config" -X auto.offset.reset=beginning -G "developer-$RANDOM" -o stored -e "$topic" 2>&1)
+    received=$(kcat -F "$config" -X auto.offset.reset=beginning -G "developer-$RANDOM" -o stored -e "$topic" 2>&1 || true)
     if ! grep --quiet --line-regexp --fixed-strings -- "$record" <<<"$received"; then
       echo "record $record not read back; got:" >&2
       echo "$received" | tail -20 >&2

@@ -51,23 +51,23 @@ tasks:
     timeout: 5m
     vars:
       bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
-    # `created` first: a broker that cannot reach OPA refuses everything, so a refusal only means
-    # something once an allowed request got through.
+    # `ensure-exists` first: a broker that cannot reach OPA refuses everything, so a refusal only
+    # means something once an allowed request got through.
     steps:
-      - check: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", created, test-topic]}
-      - run: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", create, disallowed-topic]}
+      - check: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", create, disallowed-topic]}
         rejected: TopicAuthorizationException
-        control: {args: ["{{ vars.bootstrap }}", created, test-topic]}
-      - run: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", delete, test-topic]}
+        control: {args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", delete, test-topic]}
         rejected: TopicAuthorizationException
-        control: {args: ["{{ vars.bootstrap }}", created, test-topic]}
-      - check: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", round-trip, test-topic]}
+        control: {args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - check: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", round-trip, test-topic]}
       # Not `rejected:`, which needs a non-zero exit: the console producer can exit 0 on a refused
       # record, so the script reads the refusal from its output.
-      - run: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", denied-produce, disallowed-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", denied-produce, disallowed-topic]}
 
-  # While OPA and ZooKeeper still run: teardown deletes everything at once, and brokers hang in a
-  # controlled shutdown that cannot reach ZooKeeper.
+  # While OPA and ZooKeeper still run. A controlled shutdown that hangs keeps the pod for its 1800s
+  # grace period, which teardown's force delete would hide.
   - id: shutdown-brokers
     needs: [check-access, check-opa-url]
     timeout: 5m
@@ -82,4 +82,4 @@ tasks:
               roleGroups:
                 default:
                   replicas: 0
-      - manifests: ../three-brokers-gone.yaml
+      - manifests: brokers-gone.yaml

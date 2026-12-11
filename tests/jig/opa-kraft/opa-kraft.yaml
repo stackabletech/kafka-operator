@@ -47,23 +47,23 @@ tasks:
     timeout: 5m
     vars: &bootstrap
       bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
-    # `created` first: a broker that cannot reach OPA refuses everything, so a refusal only means
-    # something once an allowed request got through.
+    # `ensure-exists` first: a broker that cannot reach OPA refuses everything, so a refusal only
+    # means something once an allowed request got through.
     steps: &access-checks
-      - check: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", created, test-topic]}
-      - run: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", create, disallowed-topic]}
+      - check: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", create, disallowed-topic]}
         rejected: TopicAuthorizationException
-        control: {args: ["{{ vars.bootstrap }}", created, test-topic]}
-      - run: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", delete, test-topic]}
+        control: {args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", delete, test-topic]}
         rejected: TopicAuthorizationException
-        control: {args: ["{{ vars.bootstrap }}", created, test-topic]}
-      - check: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", round-trip, test-topic]}
+        control: {args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - check: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", round-trip, test-topic]}
       # Not `rejected:`, which needs a non-zero exit: the console producer can exit 0 on a refused
       # record, so the script reads the refusal from its output.
-      - run: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", denied-produce, disallowed-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", denied-produce, disallowed-topic]}
 
   # A new controller starts while the others still run with the old quorum configuration, so they
-  # have to accept it without a restart.
+  # have to accept it without a restart. A ready pod is not that: it could be an observer.
   - id: scale-controllers
     needs: [check-access]
     timeout: 10m
@@ -79,6 +79,7 @@ tasks:
                 default:
                   replicas: 4
       - manifests: scaled-assert.yaml
+      - check: {program: "{{ test_dir }}/quorum_voters.sh", pod: test-kafka-controller-default-0, container: kafka, args: ["4"]}
 
   - id: stop-kafka
     needs: [scale-controllers]

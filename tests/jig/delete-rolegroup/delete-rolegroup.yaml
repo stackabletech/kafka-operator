@@ -17,8 +17,8 @@ tasks:
     steps:
       - manifests: kafka.yaml
 
-  # No scale-down before teardown: it deletes in reverse order, so ZooKeeper outlives the brokers,
-  # and `gracefulShutdownTimeout: 30s` bounds one that hangs.
+  # No scale-down before teardown: removing `secondary` already shuts a broker down while ZooKeeper
+  # runs, and teardown force-deletes the pods that are left.
   - id: remove-rolegroup
     needs: [install-kafka]
     timeout: 10m
@@ -41,8 +41,15 @@ tasks:
     vars:
       bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
     steps:
+      # Both `check:`, so a write the broker is not ready for yet is retried. A repeated write only
+      # adds the record again.
       - check:
-          program: ../round_trip.sh
+          program: "{{ test_dir }}/records.sh"
           pod: test-kafka-broker-default-0
           container: kafka
-          args: ["{{ vars.bootstrap }}"]
+          args: [write, "{{ vars.bootstrap }}", smoke, round trip]
+      - check:
+          program: "{{ test_dir }}/records.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [read, "{{ vars.bootstrap }}", smoke, round trip]

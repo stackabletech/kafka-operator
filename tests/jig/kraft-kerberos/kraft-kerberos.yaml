@@ -38,8 +38,8 @@ tasks:
     vars: &bootstrap
       bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
     steps: &access-checks
-      - check: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", round-trip, test-topic]}
-      - run: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", describe-plain, test-topic]}
+      - check: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", round-trip, test-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", describe-plain, test-topic]}
         rejected: "Client SASL mechanism 'PLAIN' not enabled in the server, enabled mechanisms are [GSSAPI]"
         control: {args: ["{{ vars.bootstrap }}", describe, test-topic]}
 
@@ -47,7 +47,7 @@ tasks:
     needs: [install-kafka]
     timeout: 3m
     steps:
-      - check: {program: quorum_voters.sh, pod: test-kafka-controller-default-0, container: kafka, args: ["3"]}
+      - check: {program: "{{ test_dir }}/quorum_voters.sh", pod: test-kafka-controller-default-0, container: kafka, args: ["3"]}
 
   - id: scale-controllers-up
     needs: [check-access, check-quorum]
@@ -64,7 +64,7 @@ tasks:
                 default:
                   replicas: 5
       - manifests: scaled-up-assert.yaml
-      - check: {program: quorum_voters.sh, pod: test-kafka-controller-default-0, container: kafka, args: ["5"]}
+      - check: {program: "{{ test_dir }}/quorum_voters.sh", pod: test-kafka-controller-default-0, container: kafka, args: ["5"]}
 
   - id: scale-controllers-down
     needs: [scale-controllers-up]
@@ -81,7 +81,7 @@ tasks:
                 default:
                   replicas: 3
       - manifests: scaled-down-assert.yaml
-      - check: {program: quorum_voters.sh, pod: test-kafka-controller-default-0, container: kafka, args: ["3"]}
+      - check: {program: "{{ test_dir }}/quorum_voters.sh", pod: test-kafka-controller-default-0, container: kafka, args: ["3"]}
 
   - id: check-access-again
     needs: [scale-controllers-down]

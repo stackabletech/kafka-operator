@@ -24,18 +24,18 @@ tasks:
       bootstrap: &bootstrap {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
     steps:
       - run:
-          program: ../records.sh
+          program: "{{ test_dir }}/records.sh"
           pod: test-kafka-broker-default-0
           container: kafka
-          args: [write, "{{ vars.bootstrap }}", written before the upgrade]
+          args: [write, "{{ vars.bootstrap }}", records, written before the upgrade]
       # Read back before the upgrade too: a read that fails only after it could as well be a write
       # that never arrived.
       - &read-record
         check:
-          program: ../records.sh
+          program: "{{ test_dir }}/records.sh"
           pod: test-kafka-broker-default-0
           container: kafka
-          args: [read, "{{ vars.bootstrap }}", written before the upgrade]
+          args: [read, "{{ vars.bootstrap }}", records, written before the upgrade]
 
   # Two patches, because templating cannot leave a key out: an empty `custom:` would be sent as an
   # empty image. A task skipped by its `if:` does not skip `upgrade-kafka`.

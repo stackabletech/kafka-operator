@@ -1,9 +1,9 @@
 # Broker logs reach a Vector aggregator in the expected shape, for automatic and custom log
 # configuration: the aggregator counts events per pod and container, and every counter has to move.
 #
-# The only case with a Vector agent, so it owns the sidecar assertions in kafka.yaml. The agent's
-# config is not compared: a wrong source, parse or endpoint stops that pod's events, which the
-# counters catch.
+# The ZooKeeper-mode case with a Vector agent, so it owns the sidecar assertions in kafka.yaml;
+# `smoke-kraft` holds the KRaft ones. The agent's config is not compared: a wrong source, parse or
+# endpoint stops that pod's events, which the counters catch.
 dimensions:
   - kafka_version
   - zookeeper_version: last
@@ -40,15 +40,15 @@ tasks:
   - id: test-helper
     timeout: 5m
     steps:
-      - manifests: test-helper.yaml
+      - manifests: ../test-helper.yaml
 
   - id: check-log-aggregation
     needs: [install-kafka, test-helper]
     timeout: 5m
     steps:
       - check:
-          program: test_log_aggregation.py
-          pod: kafka-test-runner-0
+          program: "{{ test_dir }}/test_log_aggregation.py"
+          pod: test-helper-0
 
   # A controlled shutdown that hangs keeps the pod for its 1800s grace period, which teardown's
   # force delete would hide.

@@ -38,11 +38,18 @@ tasks:
     vars:
       bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
     steps:
+      # Both `check:`, so a write the broker is not ready for yet is retried. A repeated write only
+      # adds the record again.
       - check:
-          program: ../round_trip.sh
+          program: "{{ test_dir }}/records.sh"
           pod: test-kafka-broker-default-0
           container: kafka
-          args: ["{{ vars.bootstrap }}"]
+          args: [write, "{{ vars.bootstrap }}", smoke, round trip]
+      - check:
+          program: "{{ test_dir }}/records.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [read, "{{ vars.bootstrap }}", smoke, round trip]
 
   - id: tls-client
     needs: [install-kafka]
@@ -65,11 +72,11 @@ tasks:
     vars: &bootstrap
       bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
     steps:
-      - check: {program: ../tls_client.sh, pod: tls-client-0, args: ["{{ vars.bootstrap }}", round-trip]}
-      - check: {program: ../tls_client.sh, pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-untrusted-server]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", round-trip]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-untrusted-server]}
         rejected: {$jig/regex: '.*PKIX path (building|validation) failed.*'}
         control: {args: ["{{ vars.bootstrap }}", list]}
-      - check: {program: ../tls_client.sh, pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-by-ip]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-by-ip]}
         rejected: No subject alternative names matching IP address
         control: {args: ["{{ vars.bootstrap }}", list]}
 
@@ -80,27 +87,9 @@ tasks:
     vars: *bootstrap
     steps:
       # `bad_certificate` is what TLS 1.2 sends instead of `certificate_required`.
-      - check: {program: ../tls_client.sh, pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-without-cert]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-without-cert]}
         rejected: {$jig/regex: '.*Received fatal alert: (certificate_required|bad_certificate).*'}
         control: {args: ["{{ vars.bootstrap }}", list]}
-      - check: {program: ../tls_client.sh, pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-untrusted-cert]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-untrusted-cert]}
         rejected: {$jig/regex: '.*Received fatal alert: (certificate_unknown|bad_certificate|unknown_ca).*'}
         control: {args: ["{{ vars.bootstrap }}", list]}
-
-  # Teardown would otherwise delete ZooKeeper and the brokers together, and the brokers hang in a
-  # controlled shutdown that cannot reach ZooKeeper.
-  - id: shutdown-brokers
-    needs: [check-client-config, check-round-trip, check-server-tls, check-client-authentication]
-    timeout: 5m
-    steps:
-      - patch:
-          apiVersion: kafka.stackable.tech/v1alpha1
-          kind: KafkaCluster
-          metadata:
-            name: test-kafka
-          spec:
-            brokers:
-              roleGroups:
-                default:
-                  replicas: 0
-      - manifests: ../three-brokers-gone.yaml

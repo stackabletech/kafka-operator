@@ -46,7 +46,11 @@ case $command in
     kafka kafka-configs.sh --alter --entity-type topics --entity-name "$topic" --add-config "$3"
     ;;
   listed)
-    kafka kafka-topics.sh --list | grep --line-regexp --fixed-strings -- "$topic"
+    topics=$(kafka kafka-topics.sh --list)
+    if ! grep --line-regexp --fixed-strings -- "$topic" <<<"$topics"; then
+      echo "topic $topic is not in Kafka" >&2
+      exit 1
+    fi
     ;;
   unlisted)
     topics=$(kafka kafka-topics.sh --list)
@@ -57,11 +61,19 @@ case $command in
     ;;
   partitions)
     description=$(kafka kafka-topics.sh --describe --topic "$topic")
-    grep --extended-regexp -- "PartitionCount:\s*$3\b" <<<"$description"
+    if ! grep --extended-regexp -- "PartitionCount:\s*$3\b" <<<"$description"; then
+      echo "$description" >&2
+      echo "topic $topic does not have $3 partitions" >&2
+      exit 1
+    fi
     ;;
   has-config)
     configs=$(describe_configs)
-    grep --extended-regexp -- "$(key_pattern "$3")" <<<"$configs"
+    if ! grep --extended-regexp -- "$(key_pattern "$3")" <<<"$configs"; then
+      echo "$configs" >&2
+      echo "topic $topic does not have $3 set" >&2
+      exit 1
+    fi
     ;;
   lacks-config)
     # Read before the test, because `set -e` does not apply inside an `if` condition, and a failing

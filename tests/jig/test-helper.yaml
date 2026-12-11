@@ -1,25 +1,23 @@
-# Where create-agent-credential.sh runs openssl, because jig's container image has none.
----
+# A pod with the testing-tools image for checks that need a client inside the cluster: metrics
+# scrapes, the aggregator's counters and openssl. Requests and limits stay within limit-range.yaml.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: openssl
-  labels:
-    app: openssl
+  name: test-helper
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: openssl
+      app: test-helper
   template:
     metadata:
       labels:
-        app: openssl
+        app: test-helper
     spec:
       containers:
-        - name: openssl
+        - name: test-helper
           image: {{ consts.testing_tools_image }}
-          command: ["sleep", "infinity"]
+          command: [sleep, infinity]
           resources:
             requests:
               memory: 128Mi
@@ -27,12 +25,13 @@ spec:
             limits:
               memory: 128Mi
               cpu: 500m
+      # `sleep` ignores SIGTERM, so teardown would otherwise wait out the default grace period.
       terminationGracePeriodSeconds: 1
 ---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: openssl
+  name: test-helper
   labels:
     jig.stackable.tech/assertion: match
 status:

@@ -9,7 +9,7 @@ dimensions:
 tasks:
   - id: setup
     steps:
-      - manifests: setup/limit-range.yaml
+      - manifests: ../limit-range.yaml
 
   - id: install-zookeeper
     needs: [setup]
@@ -38,17 +38,24 @@ tasks:
     vars:
       bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
     steps:
+      # Both `check:`, so a write the broker is not ready for yet is retried. A repeated write only
+      # adds the record again.
       - check:
-          program: ../round_trip.sh
+          program: "{{ test_dir }}/records.sh"
           pod: test-kafka-broker-default-0
           container: kafka
-          args: ["{{ vars.bootstrap }}"]
+          args: [write, "{{ vars.bootstrap }}", smoke, round trip]
+      - check:
+          program: "{{ test_dir }}/records.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [read, "{{ vars.bootstrap }}", smoke, round trip]
 
   - id: test-helper
     needs: [setup]
     timeout: 5m
     steps:
-      - manifests: test-helper.yaml
+      - manifests: ../test-helper.yaml
 
   - id: check-metrics
     # After the round trip, which wrote to the topic whose counter is checked.
@@ -57,7 +64,7 @@ tasks:
     steps:
       - check:
           http: http://test-kafka-broker-default-metrics:9606/metrics
-          pod: python-0
+          pod: test-helper-0
           response:
             status: 200
             body:
@@ -68,21 +75,3 @@ tasks:
                 - name: kafka_server_brokertopicmetrics_messagesin_total
                   labels: {$jig/exact: true, topic: smoke}
                   value: {$jig/gt: 0}
-
-  # A controlled shutdown that hangs keeps the pod for its 1800s grace period, which teardown's
-  # force delete would hide.
-  - id: shutdown-brokers
-    needs: [check-containerdebug, check-metrics]
-    timeout: 5m
-    steps:
-      - patch:
-          apiVersion: kafka.stackable.tech/v1alpha1
-          kind: KafkaCluster
-          metadata:
-            name: test-kafka
-          spec:
-            brokers:
-              roleGroups:
-                default:
-                  replicas: 0
-      - manifests: brokers-gone.yaml

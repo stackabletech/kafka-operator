@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: kafka_as_developer.sh <bootstrap> <check> <topic>
-#   created <topic>          creating the topic succeeds, or it exists already
+#   ensure-exists <topic>    creating the topic succeeds, or it exists already
 #   create <topic>           creates the topic
 #   delete <topic>           deletes the topic
 #   describe <topic>         describes the topic
@@ -10,7 +10,8 @@
 #
 # Runs as `developer/access-kafka.<namespace>.svc.cluster.local@$KERBEROS_REALM` from
 # kerberos-client.yaml. The OPA cases' policies grant it CREATE, DESCRIBE, READ and WRITE on
-# `test-topic` and nothing else.
+# `test-topic`, DESCRIBE and READ on every consumer group, and IDEMPOTENT_WRITE on the cluster, and
+# nothing else.
 #
 # Callers expect `create`, `delete` and `describe-plain` to be refused, and their `rejected:` says
 # by what.
@@ -36,7 +37,7 @@ CONFIG
 bin=/stackable/kafka/bin
 
 case $check in
-  created)
+  ensure-exists)
     "$bin/kafka-topics.sh" --bootstrap-server "$bootstrap" --command-config "$config" \
       --create --if-not-exists --topic "$topic"
     ;;
@@ -55,7 +56,7 @@ case $check in
   round-trip)
     record="developer-$RANDOM-$RANDOM"
     echo "$record" | "$bin/kafka-console-producer.sh" --bootstrap-server "$bootstrap" \
-      --producer.config "$config" --topic "$topic"
+      --producer.config "$config" --topic "$topic" --sync
     # A new group per call, so the record is found from the beginning whatever ran before.
     received=$("$bin/kafka-console-consumer.sh" --bootstrap-server "$bootstrap" \
       --consumer.config "$config" --group "developer-$RANDOM" --topic "$topic" \

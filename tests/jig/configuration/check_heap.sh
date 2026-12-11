@@ -9,7 +9,7 @@ NAMESPACE="$1"
 
 TARGETS=("${@:2}")
 if [ ${#TARGETS[@]} -eq 0 ]; then
-  echo "[FAIL] no targets given, expected pod:heap_mib pairs after the namespace"
+  echo "[FAIL] no targets given, expected pod:heap_mib pairs after the namespace" >&2
   exit 1
 fi
 
@@ -25,18 +25,18 @@ for target in "${TARGETS[@]}"; do
         tr "\0" "\n" < "$cmdline"
       fi
     done'); then
-    echo "[FAIL] $pod: could not read its processes (kubectl exec failed)"
+    echo "[FAIL] $pod: could not read its processes (kubectl exec failed)" >&2
     exit 1
   fi
   if [ -z "$args" ]; then
-    echo "[FAIL] $pod: no process runs kafka.Kafka"
+    echo "[FAIL] $pod: no process runs kafka.Kafka" >&2
     exit 1
   fi
 
   # The JVM takes the last -Xmx it is given, so an earlier one is no evidence.
   actual=$(grep -- '^-Xmx' <<< "$args" | tail -n 1 || true)
   if [ "$actual" != "-Xmx${expected}m" ]; then
-    echo "[FAIL] $pod: the JVM runs with ${actual:-no -Xmx}, expected -Xmx${expected}m"
+    echo "[FAIL] $pod: the JVM runs with ${actual:-no -Xmx}, expected -Xmx${expected}m" >&2
     exit 1
   fi
 

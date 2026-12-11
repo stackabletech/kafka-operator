@@ -26,16 +26,16 @@ tasks:
       bootstrap: &bootstrap {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
     steps:
       - run:
-          program: ../records.sh
+          program: "{{ test_dir }}/records.sh"
           pod: test-kafka-broker-default-0
           container: kafka
-          args: [write, "{{ vars.bootstrap }}", written before the stop]
+          args: [write, "{{ vars.bootstrap }}", records, written before the stop]
       - &read-record
         check:
-          program: ../records.sh
+          program: "{{ test_dir }}/records.sh"
           pod: test-kafka-broker-default-0
           container: kafka
-          args: [read, "{{ vars.bootstrap }}", written before the stop]
+          args: [read, "{{ vars.bootstrap }}", records, written before the stop]
 
   - id: stop-kafka
     needs: [write-record]
@@ -143,10 +143,11 @@ tasks:
       # recreated bootstrap Listener has no endpoints until the pod restarts. That is a product
       # defect this case does not assert.
       - check:
-          program: ../records.sh
+          program: "{{ test_dir }}/records.sh"
           pod: test-kafka-broker-default-0
           container: kafka
           args:
             - read
             - test-kafka-broker-default-headless.{{ namespace }}.svc.cluster.local:9093
+            - records
             - written before the stop

@@ -17,7 +17,7 @@ dimensions:
 tasks:
   - id: setup
     steps:
-      - manifests: limit-range.yaml
+      - manifests: ../limit-range.yaml
 
   - id: install-kafka
     needs: [setup]

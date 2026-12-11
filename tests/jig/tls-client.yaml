@@ -3,6 +3,37 @@
 # alone. A case without `client_security` is a client-auth case. The image is read from the broker
 # StatefulSet, so `--image` reaches the client too.
 {%- set client_security = dimensions.client_security | default(value="tls_auth") %}
+---
+# Its own ServiceAccount, because on OpenShift the restricted SCC refuses `fsGroup: 1000`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tls-client
+{%- if facts.cluster.openshift %}
+---
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: tls-client-scc
+rules:
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    resourceNames: ["privileged"]
+    verbs: ["use"]
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: tls-client-scc
+subjects:
+  - kind: ServiceAccount
+    name: tls-client
+roleRef:
+  kind: Role
+  name: tls-client-scc
+  apiGroup: rbac.authorization.k8s.io
+{%- endif %}
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -17,6 +48,7 @@ spec:
       labels:
         app: tls-client
     spec:
+      serviceAccountName: tls-client
       securityContext:
         fsGroup: 1000
       containers:

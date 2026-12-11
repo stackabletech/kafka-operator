@@ -45,9 +45,9 @@ case $check in
     "$bin/kafka-topics.sh" --bootstrap-server "$bootstrap" --command-config "$dir/client.properties" \
       --create --if-not-exists --topic "$topic"
     echo "$record" | "$bin/kafka-console-producer.sh" --bootstrap-server "$bootstrap" \
-      --producer.config "$dir/client.properties" --topic "$topic"
-    # By partition rather than by group: a group needs __consumer_offsets, whose default replication
-    # factor of 3 the single-replica role groups cannot meet.
+      --producer.config "$dir/client.properties" --topic "$topic" --sync
+    # By partition rather than by group, so the read does not depend on __consumer_offsets being
+    # created with enough brokers for its default replication factor of 3.
     read_back=$("$bin/kafka-console-consumer.sh" --bootstrap-server "$bootstrap" \
       --consumer.config "$dir/client.properties" --topic "$topic" --partition 0 --offset earliest \
       --max-messages 1000 --timeout-ms 20000 2>&1 || true)

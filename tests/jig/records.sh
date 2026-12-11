@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Usage: records.sh write|read <bootstrap address> <record>
+# Usage: records.sh write|read <bootstrap address> <topic> <record>
 #
-# `write` produces the record to the `records` topic, `read` requires it among what the topic holds.
-# Both use the client config the operator renders for the client listener's protocol.
+# `write` produces the record to the topic, synchronously, so a failed send exits non-zero instead
+# of only being logged. `read` requires it among what the topic holds. Both use the client config
+# the operator renders for the client listener's protocol.
 set -euo pipefail
 
 mode=$1
 bootstrap=$2
-record=$3
-topic=records
+topic=$3
+record=$4
 
 cd /stackable/kafka
 # The tools would otherwise inherit the broker's heap and its log4j config, which appends to the
@@ -21,11 +22,12 @@ case $mode in
     echo "$record" | bin/kafka-console-producer.sh \
       --bootstrap-server "$bootstrap" \
       --producer.config /stackable/config/client.properties \
-      --topic "$topic"
+      --topic "$topic" \
+      --sync
     ;;
   read)
-    # By partition rather than by group: a consumer group needs __consumer_offsets, whose default
-    # replication factor of 3 one broker cannot meet.
+    # By partition rather than by group, so a single broker, which cannot meet the default
+    # replication factor of 3 of __consumer_offsets, can serve the read.
     read_back=$(bin/kafka-console-consumer.sh \
       --bootstrap-server "$bootstrap" \
       --consumer.config /stackable/config/client.properties \
@@ -34,8 +36,8 @@ case $mode in
     if grep -qx "$record" <<<"$read_back"; then
       echo "read back $record from $topic"
     else
-      echo "expected $record in $topic, read back:"
-      echo "$read_back"
+      echo "$read_back" >&2
+      echo "expected $record in $topic, not read back" >&2
       exit 1
     fi
     ;;

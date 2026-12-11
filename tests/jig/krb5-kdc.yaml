@@ -1,6 +1,6 @@
 {%- set realm = dimensions.kerberos_realm | default(value="CLUSTER.LOCAL") %}
 ---
-# Its own ServiceAccount, as the only pod that needs the OpenShift SCC.
+# Its own ServiceAccount, because on OpenShift the KDC runs as root to bind ports 88 and 749.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

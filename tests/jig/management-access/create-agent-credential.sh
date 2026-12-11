@@ -5,8 +5,8 @@
 # provide them: the CA goes into the Secret the SecretClass reads, the agent's certificate into the
 # Secret `managementAccess.authentication.userProvided.tls.secretName` names.
 #
-# openssl runs in the `openssl` pod, since jig's image has none. The Secrets are written from here,
-# so the pod needs no RBAC.
+# openssl runs in the `test-helper` pod, since jig's image has none. The Secrets are written from
+# here, so the pod needs no RBAC.
 set -euo pipefail
 
 namespace=$1
@@ -14,7 +14,7 @@ dir=$(mktemp -d)
 trap 'rm -r "$dir"' EXIT
 
 # shellcheck disable=SC2016 # expanded by the shell in the container
-kubectl -n "$namespace" exec openssl-0 -- timeout 30 sh -euc '
+kubectl -n "$namespace" exec test-helper-0 -- timeout 30 sh -euc '
   cd "$(mktemp -d)"
   printf "basicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n" > extensions.cnf
   openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
