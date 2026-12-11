@@ -1,0 +1,9 @@
+{% for role_group in ["automatic-log-config", "custom-log-config"] %}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-kafka-broker-{{ role_group }}-0
+  labels:
+    jig.stackable.tech/assertion: absent
+{% endfor %}

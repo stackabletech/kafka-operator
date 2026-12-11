@@ -1,0 +1,119 @@
+# Smoke, logging and client authentication for KRaft clusters. Its own case, since a KRaft value of
+# `smoke` would still expand `zookeeper_version` for nothing.
+#
+# Brokers and controllers in several role groups come up behind the Services the operator promises,
+# with their env and config overrides, and every container ships its log to the aggregator. A client
+# certificate from the AuthenticationClass gets through; a missing or untrusted one, or a broker
+# reached by IP address, is refused. Stopping the cluster stops every role group.
+#
+# No `generation: 1` on the StatefulSets: the restarter rewrites the template once a mounted Secret
+# or ConfigMap settles, so it would pass or fail by timing.
+dimensions:
+  - kafka_kraft_version
+
+tasks:
+  - id: setup
+    steps:
+      - manifests: ../limit-range.yaml
+      - manifests: fixtures.yaml
+
+  - id: install-vector-aggregator
+    timeout: 10m
+    steps:
+      - helm:
+          release: kafka-vector-aggregator
+          chart: vector
+          repo: https://helm.vector.dev
+          version: "0.58.0"
+          values: vector-aggregator-values.yaml
+      # `helm:` never waits, so this is the one deadline for the aggregator.
+      - manifests: vector-aggregator-assert.yaml
+
+  - id: install-kafka
+    needs: [setup, install-vector-aggregator]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+      - manifests: kafka-assert.yaml
+
+  - id: check-containerdebug
+    needs: [install-kafka]
+    timeout: 2m
+    steps:
+      # A file inside a running container, which no assertion can reach.
+      - check: |
+          kubectl exec -n {{ namespace }} --container kafka test-kafka-broker-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
+
+  - id: test-helper
+    needs: [setup]
+    timeout: 5m
+    steps:
+      - manifests: ../test-helper.yaml
+
+  - id: check-metrics
+    needs: [install-kafka, test-helper]
+    timeout: 2m
+    steps:
+      # Not `jmx_scrape_error`, which the exporter emits also when no rule matches, nor the broker
+      # state, which the startup probe already reads. The readiness probe sends Metadata requests,
+      # so a ready broker has counted some.
+      - check:
+          http: http://test-kafka-broker-default-metrics:9606/metrics
+          pod: test-helper-0
+          response:
+            status: 200
+            body:
+              $jig/metric:
+                name: kafka_network_requestmetrics_requests_total
+                labels: {$jig/exact: true, request: Metadata, version: {$jig/regex: "[0-9]+"}}
+                value: {$jig/gt: 0}
+
+  - id: check-log-aggregation
+    needs: [install-kafka, test-helper]
+    timeout: 5m
+    steps:
+      - check: {program: "{{ test_dir }}/test_log_aggregation.py", pod: test-helper-0}
+
+  - id: tls-client
+    needs: [install-kafka]
+    timeout: 5m
+    vars:
+      kafka_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-kafka-broker-default
+        field: spec.template.spec.containers[name=kafka].image
+    steps:
+      - manifests: ../tls-client.yaml
+
+  - id: check-client-authentication
+    needs: [tls-client]
+    timeout: 5m
+    vars:
+      bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    steps:
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", round-trip]}
+      # `bad_certificate` is what TLS 1.2 sends instead of `certificate_required`.
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-without-cert]}
+        rejected: {$jig/regex: '.*Received fatal alert: (certificate_required|bad_certificate).*'}
+        control: {args: ["{{ vars.bootstrap }}", list]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-untrusted-cert]}
+        rejected: {$jig/regex: '.*Received fatal alert: (certificate_unknown|bad_certificate|unknown_ca).*'}
+        control: {args: ["{{ vars.bootstrap }}", list]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-by-ip]}
+        rejected: No subject alternative names matching IP address
+        control: {args: ["{{ vars.bootstrap }}", list]}
+
+  - id: stop-kafka
+    needs: [check-containerdebug, check-metrics, check-log-aggregation, check-client-authentication]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            clusterOperation:
+              stopped: true
+      - manifests: stopped-assert.yaml

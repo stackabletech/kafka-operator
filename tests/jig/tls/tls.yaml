@@ -1,0 +1,95 @@
+# The brokers' CLIENT listener speaks what `client_security` asks for. Plaintext carries a record.
+# Server TLS carries one to a client trusting the brokers' CA, and fails the client's certificate
+# path and hostname checks for another CA and an IP address. Client authentication also refuses a
+# client without a certificate or with one the SecretClass CA did not sign.
+#
+# Each refusal fails only for its own reason: the wrong-certificate check keeps the truststore that
+# trusts the brokers, so the client shows its certificate.
+#
+# No plaintext request goes to the server-TLS port: a plaintext client sees only a dropped
+# connection, as it would from a dead port.
+dimensions:
+  - kafka_version
+  - zookeeper_version: last
+  - client_security
+
+tasks:
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-kafka
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  - id: check-client-config
+    needs: [install-kafka]
+    timeout: 1m
+    steps:
+      - manifests: client-assert.yaml
+
+  # Through the client config the operator renders, from inside a broker.
+  - id: check-round-trip
+    needs: [install-kafka]
+    timeout: 3m
+    vars:
+      bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    steps:
+      # Both `check:`, so a write the broker is not ready for yet is retried. A repeated write only
+      # adds the record again.
+      - check:
+          program: "{{ test_dir }}/records.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [write, "{{ vars.bootstrap }}", smoke, round trip]
+      - check:
+          program: "{{ test_dir }}/records.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [read, "{{ vars.bootstrap }}", smoke, round trip]
+
+  - id: tls-client
+    needs: [install-kafka]
+    if: dimensions.client_security != "none"
+    timeout: 5m
+    vars:
+      kafka_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-kafka-broker-default
+        field: spec.template.spec.containers[name=kafka].image
+    steps:
+      - manifests: ../tls-client.yaml
+
+  # The round trip first, so a refusal follows a client config that gets through.
+  - id: check-server-tls
+    needs: [tls-client]
+    if: dimensions.client_security != "none"
+    timeout: 5m
+    vars: &bootstrap
+      bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    steps:
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", round-trip]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-untrusted-server]}
+        rejected: {$jig/regex: '.*PKIX path (building|validation) failed.*'}
+        control: {args: ["{{ vars.bootstrap }}", list]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-by-ip]}
+        rejected: No subject alternative names matching IP address
+        control: {args: ["{{ vars.bootstrap }}", list]}
+
+  - id: check-client-authentication
+    needs: [check-server-tls]
+    if: dimensions.client_security == "tls_auth"
+    timeout: 5m
+    vars: *bootstrap
+    steps:
+      # `bad_certificate` is what TLS 1.2 sends instead of `certificate_required`.
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-without-cert]}
+        rejected: {$jig/regex: '.*Received fatal alert: (certificate_required|bad_certificate).*'}
+        control: {args: ["{{ vars.bootstrap }}", list]}
+      - check: {program: "{{ test_dir }}/tls_client.sh", pod: tls-client-0, args: ["{{ vars.bootstrap }}", list-untrusted-cert]}
+        rejected: {$jig/regex: '.*Received fatal alert: (certificate_unknown|bad_certificate|unknown_ca).*'}
+        control: {args: ["{{ vars.bootstrap }}", list]}

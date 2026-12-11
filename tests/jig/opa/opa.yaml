@@ -1,0 +1,85 @@
+# ZooKeeper-mode brokers with Kerberos authentication and OPA authorization let the principal
+# `developer` do what the policy grants and refuse the rest, creating and deleting a topic included.
+dimensions:
+  - kafka_version: last
+  - zookeeper_version: last
+  - use_opa_tls
+
+tasks:
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: ../krb5-kdc.yaml
+      - manifests: ../kerberos-secretclass.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-opa
+    timeout: 5m
+    steps:
+      - manifests: opa-cluster.yaml
+
+  - id: install-kafka
+    needs: [install-kdc, install-zookeeper, install-opa]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  - id: check-opa-url
+    needs: [install-kafka]
+    timeout: 1m
+    steps:
+      - manifests: opa-url-assert.yaml
+
+  - id: kafka-client
+    needs: [install-kafka]
+    timeout: 5m
+    vars:
+      kafka_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-kafka-broker-default
+        field: spec.template.spec.containers[name=kafka].image
+    steps:
+      - manifests: ../kerberos-client.yaml
+
+  - id: check-access
+    needs: [kafka-client]
+    timeout: 5m
+    vars:
+      bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    # `ensure-exists` first: a broker that cannot reach OPA refuses everything, so a refusal only
+    # means something once an allowed request got through.
+    steps:
+      - check: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", create, disallowed-topic]}
+        rejected: TopicAuthorizationException
+        control: {args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", delete, test-topic]}
+        rejected: TopicAuthorizationException
+        control: {args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - check: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", round-trip, test-topic]}
+      # Not `rejected:`, which needs a non-zero exit: the console producer can exit 0 on a refused
+      # record, so the script reads the refusal from its output.
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", denied-produce, disallowed-topic]}
+
+  # While OPA and ZooKeeper still run. A controlled shutdown that hangs keeps the pod for its 1800s
+  # grace period, which teardown's force delete would hide.
+  - id: shutdown-brokers
+    needs: [check-access, check-opa-url]
+    timeout: 5m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            brokers:
+              roleGroups:
+                default:
+                  replicas: 0
+      - manifests: brokers-gone.yaml

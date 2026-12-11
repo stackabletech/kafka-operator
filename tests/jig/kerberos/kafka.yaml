@@ -1,0 +1,66 @@
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: test-kafka-znode
+spec:
+  clusterRef:
+    name: test-zk
+---
+apiVersion: authentication.stackable.tech/v1alpha1
+kind: AuthenticationClass
+metadata:
+  name: kerberos-auth-{{ namespace }}
+spec:
+  provider:
+    kerberos:
+      kerberosSecretClass: kerberos-{{ namespace }}
+---
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_version.version }}"
+{%- if dimensions.kafka_version.custom_image %}
+    custom: "{{ dimensions.kafka_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    authentication:
+      - authenticationClass: kerberos-auth-{{ namespace }}
+    tls:
+      # Kerberos requires server and internal TLS.
+      serverSecretClass: tls
+    zookeeperConfigMapName: test-kafka-znode
+  brokers:
+    config:
+      logging:
+        enableVectorAgent: false
+      brokerListenerClass: cluster-internal
+      bootstrapListenerClass: {{ dimensions.bootstrap_listener_class }}
+      gracefulShutdownTimeout: 30s
+    roleGroups:
+      default:
+        replicas: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3
+---
+# What `bootstrap_listener_class` changes. The round trip then starts at the address this Listener
+# publishes, through the discovery ConfigMap.
+apiVersion: listeners.stackable.tech/v1alpha1
+kind: Listener
+metadata:
+  name: test-kafka-broker-default-bootstrap
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  className: {{ dimensions.bootstrap_listener_class }}

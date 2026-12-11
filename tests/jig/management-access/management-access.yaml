@@ -1,0 +1,32 @@
+# With management access on, the operator deploys a topic agent that authenticates to the brokers
+# the way `managementAccess.authentication` says, and the agent manages topics. The partitions are
+# asked of Kafka, not read from the status the agent writes.
+dimensions:
+  - kafka_kraft_version
+  - management_access_authentication
+
+tasks:
+  - id: agent-credential
+    if: dimensions.management_access_authentication == "secret"
+    timeout: 5m
+    steps:
+      - manifests: ../test-helper.yaml
+      - run: ./create-agent-credential.sh {{ namespace }}
+
+  - id: install-kafka
+    needs: [agent-credential]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+      - manifests: agent-assert.yaml
+
+  - id: create-topic
+    needs: [install-kafka]
+    timeout: 5m
+    steps:
+      - manifests: orders.yaml
+      - check:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [partitions, orders, "3"]

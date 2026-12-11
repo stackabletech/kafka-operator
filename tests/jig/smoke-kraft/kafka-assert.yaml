@@ -1,0 +1,284 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+    restarter.stackable.tech/enabled: "true"
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-automatic-log-config
+  labels:
+    jig.stackable.tech/assertion: match
+    restarter.stackable.tech/enabled: "true"
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-custom-log-config
+  labels:
+    jig.stackable.tech/assertion: match
+    restarter.stackable.tech/enabled: "true"
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-controller-automatic-log-config
+  labels:
+    jig.stackable.tech/assertion: match
+    restarter.stackable.tech/enabled: "true"
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-controller-custom-log-config
+  labels:
+    jig.stackable.tech/assertion: match
+    restarter.stackable.tech/enabled: "true"
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-broker-default-headless
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  ports:
+    - name: kafka-tls
+      port: 9093
+      protocol: TCP
+      targetPort: 9093
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-broker-default-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  ports:
+    - name: metrics
+      port: 9606
+      protocol: TCP
+      targetPort: 9606
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-broker-automatic-log-config-headless
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  ports:
+    - name: kafka-tls
+      port: 9093
+      protocol: TCP
+      targetPort: 9093
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-broker-automatic-log-config-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  ports:
+    - name: metrics
+      port: 9606
+      protocol: TCP
+      targetPort: 9606
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-broker-custom-log-config-headless
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  ports:
+    - name: kafka-tls
+      port: 9093
+      protocol: TCP
+      targetPort: 9093
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-broker-custom-log-config-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  ports:
+    - name: metrics
+      port: 9606
+      protocol: TCP
+      targetPort: 9606
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-controller-automatic-log-config-headless
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  ports:
+    - name: kafka-tls
+      port: 9093
+      protocol: TCP
+      targetPort: 9093
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-controller-automatic-log-config-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  ports:
+    - name: metrics
+      port: 9606
+      protocol: TCP
+      targetPort: 9606
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-controller-custom-log-config-headless
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  ports:
+    - name: kafka-tls
+      port: 9093
+      protocol: TCP
+      targetPort: 9093
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-controller-custom-log-config-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  ports:
+    - name: metrics
+      port: 9606
+      protocol: TCP
+      targetPort: 9606
+---
+# The brokers find the KRaft quorum through this Service. It selects the controllers of every role
+# group, and only the ready ones.
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-controller-headless
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/component: controller
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/name: kafka
+  ports:
+    - name: kafka-tls
+      port: 9093
+      protocol: TCP
+      targetPort: 9093
+---
+# envOverrides: the role group wins over the role, and both reach the container. The heap is 80% of
+# the default 2Gi memory limit, and the podOverride's CPU limit reaches the container.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      containers[name=kafka]:
+        resources:
+          limits:
+            cpu: 1100m
+            memory: 2Gi
+        env:
+          - name: KAFKA_HEAP_OPTS
+            value: -Xmx1638m -Xms1638m
+          - name: COMMON_VAR
+            value: group-value
+          - name: GROUP_VAR
+            value: group-value
+          - name: ROLE_VAR
+            value: role-value
+---
+# The controllers' envOverrides reach their container too.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-controller-automatic-log-config
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      containers[name=kafka]:
+        env:
+          - name: COMMON_VAR
+            value: role-value
+          - name: ROLE_VAR
+            value: role-value
+---
+# configOverrides: the role group wins over the role, and keys only one of them sets are kept.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  broker.properties:
+    $jig/lines:
+      - compression.type=snappy
+      - controller.quorum.election.backoff.max.ms=2000
+      - controller.quorum.fetch.timeout.ms=3000
+---
+# The discovery ConfigMap: every broker role group's bootstrap Service on the TLS client port, in
+# role group order, and the labels a client's tooling selects on.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-kafka
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+    app.kubernetes.io/name: kafka
+    # The image's full version, not the product version alone.
+    app.kubernetes.io/version: {$jig/regex: '^{{ dimensions.kafka_kraft_version.version | replace(from=".", to="[.]") }}-stackable.+'}
+    stackable.tech/vendor: Stackable
+  ownerReferences[kind=KafkaCluster]:
+    apiVersion: kafka.stackable.tech/v1alpha1
+    controller: true
+    name: test-kafka
+data:
+  $jig/exact: true
+  KAFKA: test-kafka-broker-automatic-log-config-bootstrap.{{ namespace }}.svc.cluster.local:9093,test-kafka-broker-custom-log-config-bootstrap.{{ namespace }}.svc.cluster.local:9093,test-kafka-broker-default-bootstrap.{{ namespace }}.svc.cluster.local:9093

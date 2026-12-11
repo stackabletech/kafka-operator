@@ -1,0 +1,297 @@
+# A KafkaTopic is the topic in Kafka, through its whole life. The agent creates the topic, adds
+# partitions and replaces its topic-level configs; it refuses what Kafka cannot do and says so in
+# the conditions; it adopts a topic it did not create, defers to an older KafkaTopic for the same
+# topic, pauses, and deletes the topic only under `deletionPolicy: Delete`. Without an agent, the
+# operator holds a deletion until the KafkaCluster goes.
+#
+# Where the claim is about the topic itself, `topic.sh` also asks Kafka: the status is only the
+# agent's report, so an agent reporting a reset it did not make would pass on the status alone.
+dimensions:
+  # Every version: the agent's admin client comes with the operator, so what varies is the broker it
+  # talks to.
+  - kafka_kraft_version
+
+tasks:
+  - id: install-kafka
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  - id: create-topics
+    needs: [install-kafka]
+    timeout: 5m
+    steps:
+      - manifests: orders.yaml
+      - manifests: defaults.yaml
+
+  # The API server refuses these through the CRD's validation, before the agent sees anything. A
+  # merge patch's null removes the field.
+  - id: reject-invalid-topics
+    needs: [create-topics]
+    timeout: 1m
+    steps:
+      - manifests: internal-topic.yaml
+        rejected: topics starting with __ are internal to Kafka
+      - patch: {apiVersion: kafka.stackable.tech/v1alpha1, kind: KafkaTopic, metadata: {name: orders}, spec: {topicName: renamed}}
+        rejected: topicName is immutable
+      - patch: {apiVersion: kafka.stackable.tech/v1alpha1, kind: KafkaTopic, metadata: {name: orders}, spec: {topicName: null}}
+        rejected: topicName is immutable
+      - patch: {apiVersion: kafka.stackable.tech/v1alpha1, kind: KafkaTopic, metadata: {name: defaults}, spec: {topicName: defaults}}
+        rejected: topicName is immutable
+      # An explicit null means the same as no topicName, so it is accepted. A JSON patch, because a
+      # merge patch's null removes the field instead of sending it.
+      - run: >-
+          kubectl patch kafkatopic defaults --namespace {{ namespace }} --type json
+          --patch '[{"op": "add", "path": "/spec/topicName", "value": null}]'
+      - manifests: topic-name-assert.yaml
+
+  - id: change-topic
+    needs: [reject-invalid-topics]
+    timeout: 5m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: orders
+          spec:
+            partitions: 5
+            configOverrides:
+              retention.ms: "7200000"
+      - manifests: orders-changed-assert.yaml
+
+  # A config set by someone other than the agent, then a change to the spec. The configOverrides
+  # replace every topic-level config, so both the key removed from the spec and the key set out of
+  # band have to go, in Kafka as well as in the status.
+  - id: replace-configs
+    needs: [change-topic]
+    timeout: 5m
+    steps:
+      - run:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [set-config, orders, segment.ms=86400000]
+      # `check:`: a broker serves the describe from its copy of the metadata, which lags the alter.
+      - check:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [has-config, orders, segment.ms]
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: orders
+          spec:
+            configOverrides:
+              max.message.bytes: null
+      - manifests: orders-reset-assert.yaml
+      - check:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [lacks-config, orders, segment.ms]
+      - check:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [lacks-config, orders, max.message.bytes]
+
+  - id: unsupported-change
+    needs: [replace-configs]
+    timeout: 5m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: orders
+          spec:
+            partitions: 2
+            replicationFactor: 3
+      - manifests: orders-unsupported-assert.yaml
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: orders
+          spec:
+            partitions: 5
+            replicationFactor: 1
+      - manifests: orders-synced-assert.yaml
+
+  - id: invalid-spec
+    needs: [unsupported-change]
+    timeout: 5m
+    steps:
+      - manifests: throttled.yaml
+      # The conditions above say the agent has looked at the KafkaTopic. Held, because a topic it
+      # wrongly created anyway could still be on its way into Kafka's metadata.
+      - check:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [unlisted, throttled]
+        remains: 30s
+
+  - id: adopt-foreign-topic
+    needs: [invalid-spec]
+    timeout: 5m
+    steps:
+      - run:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [create, legacy, cleanup.policy=compact]
+      - manifests: legacy.yaml
+      - check:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [lacks-config, legacy, cleanup.policy]
+
+  # The agent only observes a paused topic. The changed config must not reach Kafka for as long as
+  # the pause lasts, and does once it is lifted.
+  - id: pause-topic
+    needs: [adopt-foreign-topic]
+    timeout: 5m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: orders
+          spec:
+            configOverrides:
+              retention.ms: "10800000"
+            topicOperation:
+              reconciliationPaused: true
+      # The condition proves the agent saw the pause, and `remains:` that Kafka kept the old
+      # retention while it lasted. That matches on the first poll otherwise.
+      - manifests: orders-paused-assert.yaml
+      - check:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [has-config, orders, retention.ms=7200000]
+        remains: 30s
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: orders
+          spec:
+            topicOperation:
+              reconciliationPaused: false
+      - manifests: orders-resumed-assert.yaml
+      - check:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [has-config, orders, retention.ms=10800000]
+
+  - id: invalid-config-value
+    needs: [pause-topic]
+    timeout: 5m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: defaults
+          spec:
+            configOverrides:
+              retention.ms: abc
+      - manifests: defaults-rejected-assert.yaml
+
+  - id: conflicting-topic
+    needs: [invalid-config-value]
+    timeout: 5m
+    steps:
+      - manifests: orders-copy.yaml
+      - delete:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: orders-copy
+      - manifests: orders-copy-gone.yaml
+      # orders-copy had `deletionPolicy: Delete`, but no finalizer, so the topic stays. Held, because
+      # Kafka deletes a topic asynchronously and a wrong deletion would land after a single look.
+      - check: &orders-listed
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [listed, orders]
+        remains: 30s
+
+  # orders has the default deletion policy Retain, legacy has Delete.
+  - id: delete-topics
+    needs: [conflicting-topic]
+    timeout: 5m
+    steps:
+      - delete:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: orders
+      - delete:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: legacy
+      - delete:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: throttled
+      - delete:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: defaults
+      - manifests: topics-gone.yaml
+      - check: *orders-listed
+        remains: 30s
+      # `check:`: Kafka deletes a topic asynchronously, after the agent asked for it.
+      - check:
+          program: "{{ test_dir }}/topic.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [unlisted, legacy]
+
+  - id: remove-agent
+    needs: [delete-topics]
+    timeout: 5m
+    steps:
+      - manifests: cleanup.yaml
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            clusterConfig:
+              managementAccess:
+                enabled: false
+      - manifests: agent-gone.yaml
+
+  # The deletion of a KafkaTopic with a finalizer and no agent waits for the KafkaCluster to go.
+  - id: delete-without-agent
+    needs: [remove-agent]
+    timeout: 5m
+    steps:
+      # `delete:` does not wait for the object to go, which is what this needs.
+      - delete:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaTopic
+          metadata:
+            name: cleanup
+      - manifests: cleanup-held-assert.yaml
+        remains: 30s
+      - delete:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+      - manifests: cluster-gone.yaml

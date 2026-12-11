@@ -1,0 +1,73 @@
+apiVersion: authentication.stackable.tech/v1alpha1
+kind: AuthenticationClass
+metadata:
+  name: kerberos-auth-{{ namespace }}
+spec:
+  provider:
+    kerberos:
+      kerberosSecretClass: kerberos-{{ namespace }}
+---
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_version.version }}"
+{%- if dimensions.kafka_version.custom_image %}
+    custom: "{{ dimensions.kafka_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    authentication:
+      - authenticationClass: kerberos-auth-{{ namespace }}
+    authorization:
+      opa:
+        configMapName: test-opa
+        package: authz
+    tls:
+      serverSecretClass: tls
+    # The ZooKeeper cluster's own discovery ConfigMap: the brokers keep their data at the root
+    # rather than in a znode.
+    zookeeperConfigMapName: test-zk
+  brokers:
+    config:
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: log-dirs-test-kafka-broker-default-0
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: 2Gi
+status:
+  phase: Bound
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-kafka-broker
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  expectedPods: 3
+  currentHealthy: 3
+  disruptionsAllowed: 1

@@ -1,0 +1,71 @@
+{%- set security = dimensions.client_security %}
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: test-kafka-znode
+spec:
+  clusterRef:
+    name: test-zk
+---
+{%- if security == "tls_auth" %}
+# Client certificates for the CLIENT listener. Cluster-scoped, so named after the namespace, and with
+# its CA in the namespace, so runs do not share one.
+apiVersion: secrets.stackable.tech/v1alpha1
+kind: SecretClass
+metadata:
+  name: client-auth-{{ namespace }}
+spec:
+  backend:
+    autoTls:
+      ca:
+        secret:
+          name: client-auth-ca
+          namespace: {{ namespace }}
+        autoGenerate: true
+---
+apiVersion: authentication.stackable.tech/v1alpha1
+kind: AuthenticationClass
+metadata:
+  name: client-auth-{{ namespace }}
+spec:
+  provider:
+    tls:
+      clientCertSecretClass: client-auth-{{ namespace }}
+---
+{%- endif %}
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_version.version }}"
+{%- if dimensions.kafka_version.custom_image %}
+    custom: "{{ dimensions.kafka_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+{%- if security == "tls_auth" %}
+    authentication:
+      - authenticationClass: client-auth-{{ namespace }}
+{%- endif %}
+    tls:
+      serverSecretClass: {% if security == "tls" %}tls{% else %}null{% endif %}
+    zookeeperConfigMapName: test-kafka-znode
+  brokers:
+    config:
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3

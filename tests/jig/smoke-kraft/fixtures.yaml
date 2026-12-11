@@ -1,0 +1,77 @@
+# The operator reads the aggregator address from here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-vector-aggregator-discovery
+data:
+  ADDRESS: http://kafka-vector-aggregator:6123
+---
+# Deliberately malformed events for the agent to tail, both formats on every Kafka version as in
+# `logging`.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prepared-logs
+data:
+  prepared-logs.log4j.xml:
+    $jig/fromFile: prepared-logs.log4j.xml
+  prepared-logs.log4j2.xml:
+    $jig/fromFile: prepared-logs.log4j2.xml
+---
+# Custom log configuration for the custom-log-config role groups: log4j for Kafka 3, log4j2 for 4.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-log-config
+data:
+{%- if dimensions.kafka_kraft_version.version | split(pat=".") | first == "3" %}
+  log4j.properties: |
+    log4j.rootLogger=INFO, CONSOLE, FILE
+
+    log4j.appender.CONSOLE=org.apache.log4j.ConsoleAppender
+    log4j.appender.CONSOLE.Threshold=INFO
+    log4j.appender.CONSOLE.layout=org.apache.log4j.PatternLayout
+    log4j.appender.CONSOLE.layout.ConversionPattern=[%d] %p %m (%c)%n
+
+    log4j.appender.FILE=org.apache.log4j.RollingFileAppender
+    log4j.appender.FILE.Threshold=INFO
+    log4j.appender.FILE.File=/stackable/log/kafka/kafka.log4j.xml
+    log4j.appender.FILE.MaxFileSize=5MB
+    log4j.appender.FILE.MaxBackupIndex=1
+    log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
+{%- else %}
+  log4j2.properties: |-
+    appenders = FILE
+
+    appender.FILE.type = File
+    appender.FILE.name = FILE
+    appender.FILE.fileName = /stackable/log/kafka/kafka.log4j2.xml
+    appender.FILE.layout.type = XMLLayout
+
+    rootLogger.level=INFO
+    rootLogger.appenderRefs = FILE
+    rootLogger.appenderRef.FILE.ref = FILE
+{%- endif %}
+---
+# Client certificates for the CLIENT listener. Cluster-scoped, so named after the namespace.
+apiVersion: secrets.stackable.tech/v1alpha1
+kind: SecretClass
+metadata:
+  name: client-auth-{{ namespace }}
+spec:
+  backend:
+    autoTls:
+      ca:
+        secret:
+          name: client-auth-ca
+          namespace: {{ namespace }}
+        autoGenerate: true
+---
+apiVersion: authentication.stackable.tech/v1alpha1
+kind: AuthenticationClass
+metadata:
+  name: client-auth-{{ namespace }}
+spec:
+  provider:
+    tls:
+      clientCertSecretClass: client-auth-{{ namespace }}

@@ -1,0 +1,63 @@
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_version.version }}"
+{%- if dimensions.kafka_version.custom_image %}
+    custom: "{{ dimensions.kafka_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    zookeeperConfigMapName: test-zk
+  brokers:
+    config:
+      gracefulShutdownTimeout: 30s
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+      secondary:
+        replicas: 1
+{%- for role_group in ["default", "secondary"] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-{{ role_group }}
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+{%- endfor %}
+# Everything secondary-gone.yaml asserts absent exists first, so its absence is the removal.
+{%- for object in [
+    {"apiVersion": "v1", "kind": "Pod", "name": "test-kafka-broker-secondary-0"},
+    {"apiVersion": "v1", "kind": "ConfigMap", "name": "test-kafka-broker-secondary"},
+    {"apiVersion": "v1", "kind": "Service", "name": "test-kafka-broker-secondary-headless"},
+    {"apiVersion": "v1", "kind": "Service", "name": "test-kafka-broker-secondary-metrics"},
+    {"apiVersion": "listeners.stackable.tech/v1alpha1", "kind": "Listener", "name": "test-kafka-broker-secondary-bootstrap"},
+] %}
+---
+apiVersion: {{ object.apiVersion }}
+kind: {{ object.kind }}
+metadata:
+  name: {{ object.name }}
+  labels:
+    jig.stackable.tech/assertion: match
+{%- endfor %}
+---
+# Both rolegroups' bootstrap addresses, so the one left after the removal is a change the operator
+# made. The port is 9093 because `serverSecretClass` defaults to `tls`.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-kafka
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  $jig/exact: true
+  KAFKA: test-kafka-broker-default-bootstrap.{{ namespace }}.svc.cluster.local:9093,test-kafka-broker-secondary-bootstrap.{{ namespace }}.svc.cluster.local:9093

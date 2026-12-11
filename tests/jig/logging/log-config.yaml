@@ -1,0 +1,41 @@
+# Log4j XML to a file the Vector agent tails. Only `log4j.properties`: no ZooKeeper-mode broker
+# runs Kafka 4.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-log-config
+data:
+  log4j.properties: |
+    log4j.rootLogger=INFO, CONSOLE, FILE
+
+    log4j.appender.CONSOLE=org.apache.log4j.ConsoleAppender
+    log4j.appender.CONSOLE.Threshold=INFO
+    log4j.appender.CONSOLE.layout=org.apache.log4j.PatternLayout
+    log4j.appender.CONSOLE.layout.ConversionPattern=[%d] %p %m (%c)%n
+
+    log4j.appender.FILE=org.apache.log4j.RollingFileAppender
+    log4j.appender.FILE.Threshold=INFO
+    log4j.appender.FILE.File=/stackable/log/kafka/kafka.log4j.xml
+    log4j.appender.FILE.MaxFileSize=5MB
+    log4j.appender.FILE.MaxBackupIndex=1
+    log4j.appender.FILE.layout=org.apache.log4j.xml.XMLLayout
+---
+# The operator reads the aggregator address from here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-vector-aggregator-discovery
+data:
+  ADDRESS: http://kafka-vector-aggregator:6123
+---
+# Deliberately malformed events for the agent to tail. Both formats on every Kafka version, or the
+# log4j2 parser would see no input under Kafka 3.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prepared-logs
+data:
+  prepared-logs.log4j.xml:
+    $jig/fromFile: prepared-logs.log4j.xml
+  prepared-logs.log4j2.xml:
+    $jig/fromFile: prepared-logs.log4j2.xml

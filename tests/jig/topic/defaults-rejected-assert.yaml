@@ -1,0 +1,12 @@
+# Only Kafka can validate a config value. The topic stays available and the value is not set on it.
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaTopic
+metadata:
+  name: defaults
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=Ready]: {status: "True", reason: Available}
+  conditions[type=Synced]: {status: "False", reason: KafkaRejected}
+  config:
+    retention.ms: {$jig/absent: true}

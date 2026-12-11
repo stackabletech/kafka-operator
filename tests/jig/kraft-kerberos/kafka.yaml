@@ -1,0 +1,72 @@
+apiVersion: authentication.stackable.tech/v1alpha1
+kind: AuthenticationClass
+metadata:
+  name: kerberos-auth-{{ namespace }}
+spec:
+  provider:
+    kerberos:
+      kerberosSecretClass: kerberos-{{ namespace }}
+---
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_kraft_version.version }}"
+{%- if dimensions.kafka_kraft_version.custom_image %}
+    custom: "{{ dimensions.kafka_kraft_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    metadataManager: KRaft
+    authentication:
+      - authenticationClass: kerberos-auth-{{ namespace }}
+    tls:
+      # Kerberos requires server and internal TLS.
+      serverSecretClass: tls
+  controllers:
+    config:
+      logging:
+        enableVectorAgent: false
+      gracefulShutdownTimeout: 30s
+    roleGroups:
+      default:
+        # Three, so the controllers talk Raft to each other on the mTLS CONTROLLER listener, not only
+        # to the brokers.
+        replicas: 3
+  brokers:
+    # KAFKA-19354 (#1082), fixed in Kafka 4.2.0: after a slow start a broker can get stuck fetching
+    # from a follower controller. A fetch timeout above the default 2000 avoids it.
+    configOverrides:
+      broker.properties:
+        controller.quorum.fetch.timeout.ms: "10000"
+    config:
+      logging:
+        enableVectorAgent: false
+      brokerListenerClass: cluster-internal
+      bootstrapListenerClass: cluster-internal
+      gracefulShutdownTimeout: 30s
+    roleGroups:
+      default:
+        replicas: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-controller-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3

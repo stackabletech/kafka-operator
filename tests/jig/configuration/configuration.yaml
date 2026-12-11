@@ -1,0 +1,34 @@
+# Resources and log-dir storage from the operator defaults, the role and the rolegroup each land
+# where they should, for brokers and controllers, inside a LimitRange. The JVM then runs with the
+# heap the operator derived from the memory limit.
+#
+# `cpu_min` is the operator default, `cpu_max` the role's, `memory` and `log_dirs` the rolegroup's.
+# `heap` is 80% of the memory limit, written out: a table that derives it the way the operator does
+# asserts nothing.
+consts:
+  roles:
+    - {name: broker,     cpu_min: 250m, cpu_max: 1200m, memory: 3Gi, log_dirs: 1Gi, heap: 2457}
+    - {name: controller, cpu_min: 250m, cpu_max: 1200m, memory: 2Gi, log_dirs: 1Gi, heap: 1638}
+
+dimensions:
+  # 3.9.2 included, whose default metadata manager would be ZooKeeper.
+  - kafka_kraft_version
+
+tasks:
+  - id: setup
+    steps:
+      - manifests: ../limit-range.yaml
+
+  - id: install-kafka
+    needs: [setup]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  - id: check-heap
+    needs: [install-kafka]
+    timeout: 2m
+    steps:
+      - run: >
+          ./check_heap.sh {{ namespace }}
+          {% for row in consts.roles %}test-kafka-{{ row.name }}-default-0:{{ row.heap }} {% endfor %}
