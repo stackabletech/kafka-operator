@@ -1,0 +1,67 @@
+# ZooKeeper-mode brokers with a Kerberos AuthenticationClass let a client with a keytab produce and
+# consume through the discovery ConfigMap's bootstrap address, and offer no SASL mechanism but
+# GSSAPI. Producing and consuming alone would pass with a CLIENT listener taking any mechanism.
+dimensions:
+  - kafka_version
+  - zookeeper_version: last
+  - kerberos_realm
+  - bootstrap_listener_class
+
+tasks:
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: ../krb5-kdc.yaml
+      - manifests: ../kerberos-secretclass.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-kafka
+    needs: [install-kdc, install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  - id: kafka-client
+    needs: [install-kafka]
+    timeout: 5m
+    vars:
+      kafka_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-kafka-broker-default
+        field: spec.template.spec.containers[name=kafka].image
+    steps:
+      - manifests: ../kerberos-client.yaml
+
+  - id: check-access
+    needs: [kafka-client]
+    timeout: 5m
+    vars:
+      bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    steps:
+      - check: {program: kcat_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", round-trip, test-topic]}
+      - run: {program: kcat_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", list-plain, test-topic]}
+        rejected: {$jig/regex: '.*Unsupported SASL mechanism.*supported mechanisms: GSSAPI.*'}
+        control: {args: ["{{ vars.bootstrap }}", list, test-topic]}
+
+  # Teardown would otherwise delete ZooKeeper and the brokers together, and the brokers hang in a
+  # controlled shutdown that cannot reach ZooKeeper.
+  - id: shutdown-brokers
+    needs: [check-access]
+    timeout: 5m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            brokers:
+              roleGroups:
+                default:
+                  replicas: 0
+      - manifests: ../three-brokers-gone.yaml

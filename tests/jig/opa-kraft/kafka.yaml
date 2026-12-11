@@ -1,0 +1,87 @@
+apiVersion: authentication.stackable.tech/v1alpha1
+kind: AuthenticationClass
+metadata:
+  name: kerberos-auth-{{ namespace }}
+spec:
+  provider:
+    kerberos:
+      kerberosSecretClass: kerberos-{{ namespace }}
+---
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_kraft_version.version }}"
+{%- if dimensions.kafka_kraft_version.custom_image %}
+    custom: "{{ dimensions.kafka_kraft_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    metadataManager: KRaft
+    authentication:
+      - authenticationClass: kerberos-auth-{{ namespace }}
+    authorization:
+      opa:
+        configMapName: test-opa
+        package: authz
+    tls:
+      serverSecretClass: tls
+  controllers:
+    roleGroups:
+      default:
+        replicas: 3
+  brokers:
+    # KAFKA-19354 (#1082), fixed in Kafka 4.2.0: after a slow start a broker can get stuck fetching
+    # from a follower controller. A fetch timeout above the default 2000 avoids it.
+    configOverrides:
+      broker.properties:
+        controller.quorum.fetch.timeout.ms: "10000"
+    roleGroups:
+      default:
+        replicas: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-controller-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: log-dirs-test-kafka-broker-default-0
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: 2Gi
+status:
+  phase: Bound
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-kafka-broker
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  expectedPods: 3
+  currentHealthy: 3
+  disruptionsAllowed: 1

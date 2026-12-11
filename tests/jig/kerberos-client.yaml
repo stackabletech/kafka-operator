@@ -1,0 +1,82 @@
+# One long-lived client with the keytab of `developer`, so each check is its own step. Its image is
+# read from the broker StatefulSet, so `--image` reaches it too.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: access-kafka
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: access-kafka
+  template:
+    metadata:
+      labels:
+        app: access-kafka
+    spec:
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: kafka
+          image: {{ vars.kafka_image }}
+          command: [sleep, infinity]
+          env:
+            - name: KRB5_CONFIG
+              value: /stackable/kerberos/krb5.conf
+            - name: KAFKA_OPTS
+              value: -Djava.security.krb5.conf=/stackable/kerberos/krb5.conf
+            - name: KAFKA_HEAP_OPTS
+              value: -Xmx256m
+            # The realm the client logs in to, where the keytab's realm would follow whatever
+            # secret-operator wrote.
+            - name: KERBEROS_REALM
+              value: {{ dimensions.kerberos_realm | default(value="CLUSTER.LOCAL") }}
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: kerberos
+              mountPath: /stackable/kerberos
+            - name: tls-ca
+              mountPath: /stackable/tls-ca
+      volumes:
+        - name: kerberos
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/class: kerberos-{{ namespace }}
+                  secrets.stackable.tech/scope: service=access-kafka
+                  secrets.stackable.tech/kerberos.service.names: developer
+              spec:
+                storageClassName: secrets.stackable.tech
+                accessModes: [ReadWriteOnce]
+                resources:
+                  requests:
+                    storage: "1"
+        - name: tls-ca
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/class: tls
+                  secrets.stackable.tech/scope: pod
+              spec:
+                storageClassName: secrets.stackable.tech
+                accessModes: [ReadWriteOnce]
+                resources:
+                  requests:
+                    storage: "1"
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: access-kafka
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1

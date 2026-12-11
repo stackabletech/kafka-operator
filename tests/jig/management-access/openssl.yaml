@@ -1,0 +1,40 @@
+# Where create-agent-credential.sh runs openssl, because jig's container image has none.
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: openssl
+  labels:
+    app: openssl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: openssl
+  template:
+    metadata:
+      labels:
+        app: openssl
+    spec:
+      containers:
+        - name: openssl
+          image: {{ consts.testing_tools_image }}
+          command: ["sleep", "infinity"]
+          resources:
+            requests:
+              memory: 128Mi
+              cpu: 100m
+            limits:
+              memory: 128Mi
+              cpu: 500m
+      terminationGracePeriodSeconds: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: openssl
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1

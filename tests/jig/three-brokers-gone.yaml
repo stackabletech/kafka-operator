@@ -1,0 +1,10 @@
+# The default rolegroup's three brokers, scaled to zero before the namespace goes.
+{%- for i in range(end=3) %}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-kafka-broker-default-{{ i }}
+  labels:
+    jig.stackable.tech/assertion: absent
+{%- endfor %}

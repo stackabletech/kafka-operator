@@ -1,0 +1,107 @@
+# Each role overrides cpu.max and the log-dir capacity at role level, then memory and the log-dir
+# capacity again at rolegroup level, and leaves cpu.min to the operator.
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_kraft_version.version }}"
+{%- if dimensions.kafka_kraft_version.custom_image %}
+    custom: "{{ dimensions.kafka_kraft_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    metadataManager: KRaft
+{%- for row in consts.roles %}
+  {{ row.name }}s:
+{%- if row.name == "broker" %}
+    # KAFKA-19354 (#1082), fixed in Kafka 4.2.0: after a slow start a broker can get stuck fetching
+    # from a follower controller. A fetch timeout above the default 2000 avoids it.
+    configOverrides:
+      broker.properties:
+        controller.quorum.fetch.timeout.ms: "10000"
+{%- endif %}
+    config:
+      logging:
+        enableVectorAgent: false
+      resources:
+        cpu:
+          max: {{ row.cpu_max }}
+        storage:
+          logDirs:
+            # Overridden again by the rolegroup, so 1.5Gi must not survive.
+            capacity: 1.5Gi
+    roleGroups:
+      default:
+        replicas: 1
+        config:
+          resources:
+            memory:
+              limit: {{ row.memory }}
+            storage:
+              logDirs:
+                capacity: {{ row.log_dirs }}
+{%- endfor %}
+{%- for row in consts.roles %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-{{ row.name }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      containers:
+        - name: kafka
+          # `$jig/exact`, so a request or limit the operator adds shows up here.
+          resources:
+            requests:
+              $jig/exact: true
+              cpu: {{ row.cpu_min }}
+              memory: {{ row.memory }}
+            limits:
+              $jig/exact: true
+              cpu: {{ row.cpu_max }}
+              memory: {{ row.memory }}
+  volumeClaimTemplates:
+    - metadata:
+        name: log-dirs
+      spec:
+        resources:
+          requests:
+            storage: {{ row.log_dirs }}
+{%- if row.name == "broker" %}
+    # The bootstrap Listener's volume, which only brokers have. Positional: the list has no key in
+    # the StatefulSet schema.
+    - metadata:
+        name: listener-bootstrap
+{%- endif %}
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+# The claim the volume was created from, bound at the size the template asks for.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: log-dirs-test-kafka-{{ row.name }}-default-0
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  phase: Bound
+  capacity:
+    storage: {{ row.log_dirs }}
+{%- endfor %}
+---
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=Available]:
+    status: "True"

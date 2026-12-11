@@ -1,0 +1,111 @@
+# Rendered as a Tera template by the `helm:` step that names it, then piped to helm on stdin.
+---
+role: Aggregator
+service:
+  ports:
+  - name: api
+    port: 8686
+    protocol: TCP
+    targetPort: 8686
+  - name: vector
+    port: 6123
+    protocol: TCP
+    targetPort: 6000
+customConfig:
+  api:
+    address: 0.0.0.0:8686
+    enabled: true
+  sources:
+    vector:
+      address: 0.0.0.0:6000
+      type: vector
+      version: "2"
+  transforms:
+    validEvents:
+      type: filter
+      inputs: [vector]
+      condition: is_null(.errors)
+    filteredAutomaticLogConfigBrokerKafka:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-kafka-broker-automatic-log-config-0" &&
+        .container == "kafka"
+    filteredAutomaticLogConfigBrokerContainerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-kafka-broker-automatic-log-config-0" &&
+        .container == "containerdebug"
+    filteredAutomaticLogConfigBrokerVector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-kafka-broker-automatic-log-config-0" &&
+        .container == "vector"
+    filteredCustomLogConfigBrokerKafka:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-kafka-broker-custom-log-config-0" &&
+        .container == "kafka"
+    filteredCustomLogConfigBrokerContainerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-kafka-broker-custom-log-config-0" &&
+        .container == "containerdebug"
+    filteredCustomLogConfigBrokerVector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-kafka-broker-custom-log-config-0" &&
+        .container == "vector"
+    # Without these two, `filteredInvalidEvents` stays at zero just as well when the agent never
+    # read the prepared files. Each holds valid events beside the malformed ones.
+    filteredPreparedLogsLog4j:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-kafka-broker-automatic-log-config-0" &&
+        .container == "prepared-logs" &&
+        .file == "prepared-logs.log4j.xml"
+    filteredPreparedLogsLog4j2:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-kafka-broker-automatic-log-config-0" &&
+        .container == "prepared-logs" &&
+        .file == "prepared-logs.log4j2.xml"
+    filteredInvalidEvents:
+      type: filter
+      inputs: [vector]
+      condition: |-
+        .timestamp == from_unix_timestamp!(0) ||
+        is_null(.level) ||
+        is_null(.logger) ||
+        is_null(.message)
+  sinks:
+    test:
+      inputs: [filtered*]
+      type: blackhole
+    # Always on, so a failed CI run shows which pods and containers arrived when a `filtered*`
+    # counter stays at zero. `drop_newest`, so a stalled stdout cannot fail the test.
+    stdout:
+      inputs: [vector]
+      type: console
+      encoding:
+        codec: json
+      buffer:
+        when_full: drop_newest
+{%- if env.VECTOR_AGGREGATOR %}
+    # `drop_newest`, so back pressure from an outside aggregator cannot fail the test.
+    aggregator:
+      inputs: [vector]
+      type: vector
+      routing:
+        endpoints:
+          - {{ env.VECTOR_AGGREGATOR }}
+      buffer:
+        when_full: drop_newest
+{%- endif %}

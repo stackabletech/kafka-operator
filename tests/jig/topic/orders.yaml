@@ -1,0 +1,34 @@
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaTopic
+metadata:
+  name: orders
+spec:
+  clusterRef:
+    name: test-kafka
+  # Equal to the name on purpose, so that `reject-invalid-topics` shows topicName is immutable
+  # even when it would not change the topic.
+  topicName: orders
+  partitions: 3
+  replicationFactor: 1
+  configOverrides:
+    retention.ms: "3600000"
+    max.message.bytes: "2097152"
+---
+# With the default deletionPolicy Retain, the KafkaTopic gets no finalizer.
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaTopic
+metadata:
+  name: orders
+  labels:
+    jig.stackable.tech/assertion: match
+  finalizers: {$jig/absent: true}
+status:
+  conditions[type=Ready]: {status: "True", reason: Available}
+  conditions[type=Synced]: {status: "True", reason: Synced}
+  topicId: {$jig/notEmpty: true}
+  topicName: orders
+  partitions: 3
+  replicationFactor: 1
+  config:
+    retention.ms: "3600000"
+    max.message.bytes: "2097152"

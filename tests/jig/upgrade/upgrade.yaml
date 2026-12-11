@@ -1,0 +1,81 @@
+# Changing `productVersion` on a KRaft cluster replaces brokers and controllers with the new
+# version, and a record written before the upgrade reads back after it.
+consts:
+  # The version the cluster starts on. A const, because a case can narrow `kafka_kraft_version` only
+  # to `last`, the version it upgrades to.
+  upgrade_from: "3.9.2"
+
+dimensions:
+  - kafka_kraft_version: last
+  - client_security
+
+tasks:
+
+  - id: install-kafka
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+      - manifests: client-assert.yaml
+
+  - id: write-record
+    needs: [install-kafka]
+    timeout: 3m
+    vars:
+      bootstrap: &bootstrap {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    steps:
+      - run:
+          program: ../records.sh
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [write, "{{ vars.bootstrap }}", written before the upgrade]
+      # Read back before the upgrade too: a read that fails only after it could as well be a write
+      # that never arrived.
+      - &read-record
+        check:
+          program: ../records.sh
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [read, "{{ vars.bootstrap }}", written before the upgrade]
+
+  # Two patches, because templating cannot leave a key out: an empty `custom:` would be sent as an
+  # empty image. A task skipped by its `if:` does not skip `upgrade-kafka`.
+  - id: set-version
+    needs: [write-record]
+    if: not dimensions.kafka_kraft_version.custom_image
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            image:
+              productVersion: "{{ dimensions.kafka_kraft_version.version }}"
+
+  - id: set-version-and-custom-image
+    needs: [write-record]
+    if: dimensions.kafka_kraft_version.custom_image
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            image:
+              productVersion: "{{ dimensions.kafka_kraft_version.version }}"
+              custom: "{{ dimensions.kafka_kraft_version.custom_image }}"
+
+  - id: upgrade-kafka
+    needs: [set-version, set-version-and-custom-image]
+    timeout: 15m
+    steps:
+      - manifests: upgraded-assert.yaml
+
+  - id: read-record
+    needs: [upgrade-kafka]
+    timeout: 3m
+    vars:
+      bootstrap: *bootstrap
+    steps:
+      - *read-record

@@ -1,0 +1,48 @@
+# Removing a rolegroup removes everything the operator created for it and its bootstrap address in
+# the discovery ConfigMap, and leaves the other rolegroup serving.
+dimensions:
+  - kafka_version
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-kafka
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  # No scale-down before teardown: it deletes in reverse order, so ZooKeeper outlives the brokers,
+  # and `gracefulShutdownTimeout: 30s` bounds one that hangs.
+  - id: remove-rolegroup
+    needs: [install-kafka]
+    timeout: 10m
+    steps:
+      # A merge patch, so `null` deletes the rolegroup and nothing else in the CR changes.
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            brokers:
+              roleGroups:
+                secondary: null
+      - manifests: secondary-gone.yaml
+
+  - id: check-round-trip
+    needs: [remove-rolegroup]
+    timeout: 3m
+    vars:
+      bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    steps:
+      - check:
+          program: ../round_trip.sh
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: ["{{ vars.bootstrap }}"]

@@ -1,0 +1,16 @@
+# The brokers ask OPA at the address `use_opa_tls` selects. The colons are escaped as the properties
+# file writes them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  broker.properties:
+    $jig/lines:
+{%- if dimensions.use_opa_tls %}
+      - opa.authorizer.url=https\://test-opa-server.{{ namespace }}.svc.cluster.local\:8443/v1/data/authz/allow
+{%- else %}
+      - opa.authorizer.url=http\://test-opa-server.{{ namespace }}.svc.cluster.local\:8081/v1/data/authz/allow
+{%- endif %}

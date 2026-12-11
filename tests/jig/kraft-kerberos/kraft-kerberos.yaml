@@ -1,0 +1,90 @@
+# A KRaft cluster with a Kerberos AuthenticationClass forms a quorum over the mTLS CONTROLLER
+# listener, lets a client with a keytab produce and consume through GSSAPI and nothing else, and
+# adding two controllers and removing them again changes the voter set, not only the StatefulSet.
+#
+# The Kafka tools rather than kcat, whose librdkafka 1.7.0 misreads Kafka 4's API versions.
+dimensions:
+  - kafka_kraft_version
+  - kerberos_realm
+
+tasks:
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: ../krb5-kdc.yaml
+      - manifests: ../kerberos-secretclass.yaml
+
+  - id: install-kafka
+    needs: [install-kdc]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  - id: kafka-client
+    needs: [install-kafka]
+    timeout: 5m
+    vars:
+      kafka_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-kafka-broker-default
+        field: spec.template.spec.containers[name=kafka].image
+    steps:
+      - manifests: ../kerberos-client.yaml
+
+  - id: check-access
+    needs: [kafka-client]
+    timeout: 5m
+    vars: &bootstrap
+      bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    steps: &access-checks
+      - check: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", round-trip, test-topic]}
+      - run: {program: ../kafka_as_developer.sh, pod: access-kafka-0, args: ["{{ vars.bootstrap }}", describe-plain, test-topic]}
+        rejected: "Client SASL mechanism 'PLAIN' not enabled in the server, enabled mechanisms are [GSSAPI]"
+        control: {args: ["{{ vars.bootstrap }}", describe, test-topic]}
+
+  - id: check-quorum
+    needs: [install-kafka]
+    timeout: 3m
+    steps:
+      - check: {program: quorum_voters.sh, pod: test-kafka-controller-default-0, container: kafka, args: ["3"]}
+
+  - id: scale-controllers-up
+    needs: [check-access, check-quorum]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            controllers:
+              roleGroups:
+                default:
+                  replicas: 5
+      - manifests: scaled-up-assert.yaml
+      - check: {program: quorum_voters.sh, pod: test-kafka-controller-default-0, container: kafka, args: ["5"]}
+
+  - id: scale-controllers-down
+    needs: [scale-controllers-up]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            controllers:
+              roleGroups:
+                default:
+                  replicas: 3
+      - manifests: scaled-down-assert.yaml
+      - check: {program: quorum_voters.sh, pod: test-kafka-controller-default-0, container: kafka, args: ["3"]}
+
+  - id: check-access-again
+    needs: [scale-controllers-down]
+    timeout: 5m
+    vars: *bootstrap
+    steps: *access-checks

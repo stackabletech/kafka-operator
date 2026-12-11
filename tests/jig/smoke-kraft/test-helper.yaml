@@ -1,0 +1,35 @@
+# For the metrics scrape and the aggregator's counters. The image has python and grpcurl.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-helper
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: test-helper
+  template:
+    metadata:
+      labels:
+        app: test-helper
+    spec:
+      containers:
+        - name: test-helper
+          image: {{ consts.testing_tools_image }}
+          command: [sleep, infinity]
+          resources:
+            requests:
+              memory: 128Mi
+              cpu: 100m
+            limits:
+              memory: 128Mi
+              cpu: 500m
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-helper
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
