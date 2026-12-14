@@ -1,0 +1,78 @@
+consts:
+  testing_tools_image: oci.stackable.tech/sdp/testing-tools:0.3.0-stackable0.0.0-dev
+  # A released tag rather than the moving `-stackable0.0.0-dev` one.
+  krb5_image_tag: 1.21.1-stackable26.7.0
+  # kerberos-secretclass.yaml says how to make these.
+  secret_operator_keytabs:
+    CLUSTER.LOCAL: BQIAAABdAAEADUNMVVNURVIuTE9DQUwAGXN0YWNrYWJsZS1zZWNyZXQtb3BlcmF0b3IAAAABZAYWIgEAFAAgm8MCZ8B//XF1tH92GciD6/usWUNAmBTZnZQxLua2TkgAAAAB
+    PROD.MYCORP: BQIAAABbAAEAC1BST0QuTVlDT1JQABlzdGFja2FibGUtc2VjcmV0LW9wZXJhdG9yAAAAAWQZa0EBABQAIC/EnFNejq/K5lX6tX+B3/tkI13TCzkPB7d2ggCIEzE8AAAAAQ==
+  opa_version: "1.20.2"
+
+dimensions:
+  # ZooKeeper-mode brokers, which Kafka 4 removed. A separate dimension from `kafka_kraft_version`
+  # because a case can narrow a dimension only to `last`. Keep in version order: `last` is
+  # positional, not semver.
+  kafka_version:
+    type: image
+    values: ["3.9.2"]
+    default: "3.9.2"
+
+  kafka_kraft_version:
+    type: image
+    values: ["3.9.2", "4.3.1"]
+    default: "4.3.1"
+
+  zookeeper_version:
+    type: image
+    values: ["3.9.5", "3.9.6"]
+    default: "3.9.5"
+
+  # The INTERNAL listener is TLS either way.
+  use_client_tls:
+    type: bool
+
+  # One dimension rather than a TLS flag and an authentication flag, because a TLS
+  # AuthenticationClass makes the operator ignore `serverSecretClass`: client TLS with and without
+  # authentication would otherwise be the same test twice.
+  client_security:
+    values: ["none", "tls", "tls_auth"]
+    default: "none"
+
+  # `PROD.MYCORP` differs from the cluster domain.
+  kerberos_realm:
+    values: ["CLUSTER.LOCAL", "PROD.MYCORP"]
+    default: "CLUSTER.LOCAL"
+
+  bootstrap_listener_class:
+    values: ["cluster-internal", "external-stable", "external-unstable"]
+    default: "cluster-internal"
+
+  use_opa_tls:
+    type: bool
+
+  management_access_authentication:
+    values: ["anonymous", "secret-class", "secret"]
+    default: "anonymous"
+
+presets:
+  nightly:
+    others: last
+  smoke_latest:
+    cases:
+      - smoke
+      - smoke-kraft
+    others: last
+
+namespace:
+  labels:
+    - name: pod-security.kubernetes.io/enforce
+      value: privileged
+      if: facts.cluster.openshift
+
+operators:
+  commons: 0.0.0-dev
+  secret: 0.0.0-dev
+  listener: 0.0.0-dev
+  zookeeper: 0.0.0-dev
+  kafka: 0.0.0-dev
+  opa: 0.0.0-dev

@@ -1,0 +1,126 @@
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_version.version }}"
+{%- if dimensions.kafka_version.custom_image %}
+    custom: "{{ dimensions.kafka_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    tls:
+      serverSecretClass: null
+    vectorAggregatorConfigMapName: kafka-vector-aggregator-discovery
+    zookeeperConfigMapName: test-kafka-znode
+  brokers:
+    roleGroups:
+      # Logging configured through the CR.
+      automatic-log-config:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              kafka:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              vector:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+        podOverrides:
+          spec:
+            containers:
+              - name: vector
+                volumeMounts:
+                  - name: prepared-logs
+                    mountPath: /stackable/log/prepared-logs
+            volumes:
+              - name: prepared-logs
+                configMap:
+                  name: prepared-logs
+      # Logging configured by a ConfigMap the test supplies.
+      custom-log-config:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              kafka:
+                custom:
+                  configMap: kafka-log-config
+---
+# The Vector sidecar on each rolegroup. `check-log-aggregation` cannot see an env var that leaves
+# the agent healthy but shipping unattributable events, nor the agent's resources.
+{% for role_group in ["automatic-log-config", "custom-log-config"] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-{{ role_group }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+{%- if role_group == "custom-log-config" %}
+      # What makes this rolegroup custom. Both rolegroups produce log events, so the aggregator
+      # counters pass for an operator that ignored `custom.configMap` and generated a config anyway.
+      volumes:
+        - name: log-config
+          configMap:
+            name: kafka-log-config
+{%- endif %}
+      containers:
+        - name: vector
+          env:
+            # Pointed at the wrong ConfigMap or key, vector stays ready and ships to nowhere.
+            - name: VECTOR_AGGREGATOR_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: kafka-vector-aggregator-discovery
+                  key: ADDRESS
+            # What every event says it came from. The aggregator filters on the pod name, so a wrong
+            # value here passes `check-log-aggregation`.
+            - name: CLUSTER_NAME
+              value: test-kafka
+            - name: ROLE_NAME
+              value: broker
+            - name: ROLE_GROUP_NAME
+              value: {{ role_group }}
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: LOG_DIR
+              value: /stackable/log
+            - name: DATA_DIR
+              value: /stackable/log/_vector-state
+            - name: VECTOR_CONFIG_YAML
+              value: /stackable/config/vector.yaml
+            - name: VECTOR_FILE_LOG_LEVEL
+              value: info
+            - name: VECTOR_LOG
+              value: info
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 250m
+              memory: 128Mi
+status:
+  readyReplicas: 1
+  replicas: 1
+{% endfor %}

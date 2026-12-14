@@ -1,0 +1,120 @@
+{%- if dimensions.use_opa_tls %}
+apiVersion: secrets.stackable.tech/v1alpha2
+kind: SecretClass
+metadata:
+  name: opa-tls-{{ namespace }}
+spec:
+  backend:
+    autoTls:
+      ca:
+        autoGenerate: true
+        secret:
+          name: opa-tls-ca
+          namespace: {{ namespace }}
+---
+{%- endif %}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-rego-kafka
+  labels:
+    opa.stackable.tech/bundle: "true"
+data:
+  kafka.rego: |
+    package authz
+
+    brokers_fqdn := [
+      `local`,
+      `cluster`,
+      `svc`,
+      `{{ namespace }}`,
+      `test-kafka-broker-default-headless`,
+      `test-kafka-broker-default-[0-9]+`,
+    ]
+
+    domain_components = [concat("", [`DC=`, dc]) | some dc in brokers_fqdn]
+    common_name = `CN=generated certificate for pod`
+    subject_dn_fields = array.concat(domain_components, [common_name])
+    brokers_subject_dn_pattern := concat("", ["^", concat(",", subject_dn_fields), "$"])
+
+    default allow := false
+
+    allow if {
+      is_internal_request
+
+      regex.match(
+        brokers_subject_dn_pattern,
+        input.requestContext.principal.name,
+      )
+    }
+
+    allow if {
+      is_external_request
+      input.requestContext.principal.name == "developer"
+      resource_is_allowed
+    }
+
+    # The Java producer is idempotent by default and needs this.
+    allow if {
+      is_external_request
+      input.requestContext.principal.name == "developer"
+      input.action.resourcePattern.resourceType == "CLUSTER"
+      input.action.operation == "IDEMPOTENT_WRITE"
+    }
+
+    is_internal_request if input.requestContext.listenerName == "INTERNAL"
+    is_external_request if not is_internal_request
+
+    resource_is_allowed if {
+      input.action.resourcePattern.resourceType == "TOPIC"
+      input.action.resourcePattern.name == "test-topic"
+      action_is_allowed
+    }
+
+    resource_is_allowed if {
+      input.action.resourcePattern.resourceType == "GROUP"
+      input.action.operation in ["DESCRIBE", "READ"]
+    }
+
+    action_is_allowed if {
+      input.action.operation in ["CREATE", "DESCRIBE", "READ", "WRITE"]
+    }
+---
+apiVersion: opa.stackable.tech/v1alpha1
+kind: OpaCluster
+metadata:
+  name: test-opa
+spec:
+  image:
+    productVersion: "{{ consts.opa_version }}"
+    pullPolicy: IfNotPresent
+  clusterConfig:
+{%- if dimensions.use_opa_tls %}
+    tls:
+      serverSecretClass: opa-tls-{{ namespace }}
+{%- endif %}
+  servers:
+    config:
+      logging:
+        enableVectorAgent: false
+        containers:
+          opa:
+            console:
+              level: INFO
+            file:
+              level: INFO
+            loggers:
+              decision:
+                level: INFO
+    roleGroups:
+      default: {}
+---
+apiVersion: opa.stackable.tech/v1alpha1
+kind: OpaCluster
+metadata:
+  name: test-opa
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=Available]:
+    status: "True"

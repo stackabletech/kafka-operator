@@ -1,0 +1,148 @@
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_kraft_version.version }}"
+{%- if dimensions.kafka_kraft_version.custom_image %}
+    custom: "{{ dimensions.kafka_kraft_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    metadataManager: KRaft
+    authentication:
+      - authenticationClass: client-auth-{{ namespace }}
+    tls:
+      serverSecretClass: tls
+    vectorAggregatorConfigMapName: kafka-vector-aggregator-discovery
+  controllers:
+    envOverrides:
+      COMMON_VAR: role-value
+      ROLE_VAR: role-value
+    config:
+      logging:
+        enableVectorAgent: true
+      requestedSecretLifetime: 7d
+    roleGroups:
+      automatic-log-config:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              kafka:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              vector:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+        podOverrides:
+          spec:
+            containers:
+              - name: vector
+                volumeMounts:
+                  - name: prepared-logs
+                    mountPath: /stackable/log/prepared-logs
+            volumes:
+              - name: prepared-logs
+                configMap:
+                  name: prepared-logs
+      custom-log-config:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              kafka:
+                custom:
+                  configMap: kafka-log-config
+  brokers:
+    configOverrides:
+      broker.properties:
+        compression.type: uncompressed # overridden by the role group
+        controller.quorum.election.backoff.max.ms: "2000"
+        # KAFKA-19354 (#1082), fixed in Kafka 4.2.0: after a slow start a broker can get stuck
+        # fetching from a follower controller. A fetch timeout above the default 2000 avoids it. The
+        # `default` role group overrides it with 3000, which kafka-assert.yaml asserts.
+        controller.quorum.fetch.timeout.ms: "10000"
+    # Three env vars covering the three cases kafka-assert.yaml distinguishes: overridden by the role
+    # group, set only at role level, set only at group level.
+    envOverrides:
+      COMMON_VAR: role-value
+      ROLE_VAR: role-value
+    config:
+      logging:
+        enableVectorAgent: true
+      requestedSecretLifetime: 7d
+    roleGroups:
+      default:
+        replicas: 1
+        envOverrides:
+          COMMON_VAR: group-value
+          GROUP_VAR: group-value
+        configOverrides:
+          broker.properties:
+            compression.type: snappy
+            controller.quorum.fetch.timeout.ms: "3000"
+        podOverrides:
+          spec:
+            containers:
+              - name: kafka
+                resources:
+                  requests:
+                    cpu: 300m
+                  limits:
+                    cpu: 1100m
+      automatic-log-config:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              kafka:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              vector:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+        podOverrides:
+          spec:
+            containers:
+              - name: vector
+                volumeMounts:
+                  - name: prepared-logs
+                    mountPath: /stackable/log/prepared-logs
+            volumes:
+              - name: prepared-logs
+                configMap:
+                  name: prepared-logs
+      custom-log-config:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              kafka:
+                custom:
+                  configMap: kafka-log-config
