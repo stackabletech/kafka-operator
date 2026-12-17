@@ -12,7 +12,9 @@ All notable changes to this project will be documented in this file.
 
 - Getting started guide uses a KRaft cluster instead of ZooKeeper and declares its topic with a
   KafkaTopic managed by the agent ([#1079]).
-- Bump `stackable-operator` to 0.123.0 ([#1085]).
+- Bump `stackable-operator` to 0.124.0 ([#1085]).
+- All containers the operator creates now set `allowPrivilegeEscalation: false` and drop all
+  capabilities, so product Pods meet the `restricted` Pod Security Standard ([#1085]).
 
 ### Fixed
 

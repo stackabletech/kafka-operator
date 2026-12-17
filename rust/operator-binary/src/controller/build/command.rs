@@ -4,9 +4,7 @@ use indoc::formatdoc;
 use stackable_operator::{
     constant,
     crd::containerdebug::ValidatedContainerdebugConfig,
-    product_logging::framework::{
-        manage_vector_shutdown_file_command
-    },
+    product_logging::framework::manage_vector_shutdown_file_command,
     shared::time::Duration,
     utils::COMMON_BASH_TRAP_FUNCTIONS,
     v2::{builder::pod::container::EnvVarName, product_logging::framework::STACKABLE_LOG_DIR},

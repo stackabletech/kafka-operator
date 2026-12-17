@@ -48,11 +48,12 @@ pub(crate) fn client_config(security: &Security) -> Result<Option<ClientConfig>>
         } => (ca, Some((certificate, key))),
     };
 
-    let builder =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .context(BuildConfigSnafu)?
-            .with_root_certificates(root_certificates(ca)?);
+    let builder = ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .context(BuildConfigSnafu)?
+    .with_root_certificates(root_certificates(ca)?);
 
     let config = match client_certificate {
         None => builder.with_no_client_auth(),
