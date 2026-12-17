@@ -1,0 +1,20 @@
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_version.version }}"
+{%- if dimensions.kafka_version.custom_image %}
+    custom: "{{ dimensions.kafka_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    zookeeperConfigMapName: test-zk
+  brokers:
+    config:
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1

@@ -1,0 +1,113 @@
+{%- if dimensions.use_opa_tls %}
+apiVersion: secrets.stackable.tech/v1alpha2
+kind: SecretClass
+metadata:
+  name: opa-tls-{{ namespace }}
+spec:
+  backend:
+    autoTls:
+      ca:
+        autoGenerate: true
+        secret:
+          name: opa-tls-ca
+          namespace: {{ namespace }}
+---
+{%- endif %}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-rego-kafka
+  labels:
+    opa.stackable.tech/bundle: "true"
+data:
+  kafka.rego: |
+    package authz
+
+    internal_listeners := {"INTERNAL", "CONTROLLER"}
+
+    # The subject DN of the internal TLS certificates of the pods of a role group.
+    subject_dn_pattern(role_group) := pattern if {
+      fqdn := [
+        `local`,
+        `cluster`,
+        `svc`,
+        `{{ namespace }}`,
+        concat("", [role_group, `-headless`]),
+        concat("", [role_group, `-[0-9]+`]),
+      ]
+      domain_components := [concat("", [`DC=`, dc]) | some dc in fqdn]
+      fields := array.concat(domain_components, [`CN=generated certificate for pod`])
+      pattern := concat("", ["^", concat(",", fields), "$"])
+    }
+
+    node_role_groups := [
+      `test-kafka-broker-default`,
+      `test-kafka-controller-default`,
+    ]
+
+    is_internal_request if input.requestContext.listenerName in internal_listeners
+
+    is_kafka_node if {
+      some role_group in node_role_groups
+      regex.match(subject_dn_pattern(role_group), input.requestContext.principal.name)
+    }
+
+    default allow := false
+
+    # The Kafka nodes are not super users, so their traffic must be allowed explicitly.
+    allow if {
+      is_internal_request
+      is_kafka_node
+    }
+
+    # The brokers forward topic management to the controllers, which authorize it on the CONTROLLER
+    # listener, so the client rules are not restricted to a listener.
+    allow if {
+      input.requestContext.principal.name == "developer"
+      resource_is_allowed
+    }
+
+    # The idempotent producer needs this cluster-level permission.
+    allow if {
+      input.requestContext.principal.name == "developer"
+      input.action.resourcePattern.resourceType == "CLUSTER"
+      input.action.operation == "IDEMPOTENT_WRITE"
+    }
+
+    resource_is_allowed if {
+      input.action.resourcePattern.resourceType == "TOPIC"
+      input.action.resourcePattern.name == "test-topic"
+      input.action.operation in ["CREATE", "DESCRIBE", "READ", "WRITE"]
+    }
+
+    resource_is_allowed if {
+      input.action.resourcePattern.resourceType == "GROUP"
+      input.action.operation in ["DESCRIBE", "READ"]
+    }
+---
+apiVersion: opa.stackable.tech/v1alpha1
+kind: OpaCluster
+metadata:
+  name: test-opa
+spec:
+  image:
+    productVersion: "{{ consts.opa_version }}"
+    pullPolicy: IfNotPresent
+{%- if dimensions.use_opa_tls %}
+  clusterConfig:
+    tls:
+      serverSecretClass: opa-tls-{{ namespace }}
+{%- endif %}
+  servers:
+    roleGroups:
+      default: {}
+---
+apiVersion: opa.stackable.tech/v1alpha1
+kind: OpaCluster
+metadata:
+  name: test-opa
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=Available]:
+    status: "True"

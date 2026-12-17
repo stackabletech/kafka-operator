@@ -1,0 +1,406 @@
+{%- set tls = dimensions.use_client_tls %}
+{%- if tls %}{% set client_port = 9093 %}{% set client_port_name = "kafka-tls" %}{% else %}{% set client_port = 9092 %}{% set client_port_name = "kafka" %}{% endif %}
+---
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_version.version }}"
+{%- if dimensions.kafka_version.custom_image %}
+    custom: "{{ dimensions.kafka_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    tls:
+{%- if tls %}
+      serverSecretClass: tls
+{%- else %}
+      serverSecretClass: null
+{%- endif %}
+    # The ZookeeperCluster's own discovery ConfigMap, so the brokers use the root znode.
+    zookeeperConfigMapName: test-zk
+  brokers:
+    configOverrides:
+      broker.properties:
+        compression.type: uncompressed # overridden by the role group
+        controller.quorum.election.backoff.max.ms: "2000"
+    # Three env vars covering the three cases the StatefulSet assertion distinguishes: overridden by
+    # the role group, set only at role level, set only at group level.
+    envOverrides:
+      COMMON_VAR: role-value
+      ROLE_VAR: role-value
+    config:
+      logging:
+        enableVectorAgent: false
+      requestedSecretLifetime: 7d
+    roleGroups:
+      default:
+        replicas: 1
+        envOverrides:
+          COMMON_VAR: group-value
+          GROUP_VAR: group-value
+        configOverrides:
+          broker.properties:
+            compression.type: snappy
+            controller.quorum.fetch.timeout.ms: "3000"
+        podOverrides:
+          spec:
+            containers:
+              - name: kafka
+                resources:
+                  requests:
+                    cpu: 300m
+                  limits:
+                    cpu: 1100m
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/role-group: default
+    restarter.stackable.tech/enabled: "true"
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: kafka.stackable.tech/v1alpha1
+      controller: true
+      kind: KafkaCluster
+      name: test-kafka
+spec:
+  podManagementPolicy: Parallel
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: broker
+      app.kubernetes.io/instance: test-kafka
+      app.kubernetes.io/name: kafka
+      app.kubernetes.io/role-group: default
+  serviceName: test-kafka-broker-default-headless
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: broker
+        app.kubernetes.io/instance: test-kafka
+        app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+        app.kubernetes.io/name: kafka
+        app.kubernetes.io/role-group: default
+        stackable.tech/vendor: Stackable
+    spec:
+      serviceAccount: test-kafka-serviceaccount
+      serviceAccountName: test-kafka-serviceaccount
+      terminationGracePeriodSeconds: 1800
+      containers:
+        - name: kafka
+          # Matched by name: the operator also sets a NODE_ID_OFFSET that differs on every install.
+          env:
+            - name: COMMON_VAR
+              value: group-value
+            - name: ROLE_VAR
+              value: role-value
+            - name: GROUP_VAR
+              value: group-value
+            # 80% of the 2Gi memory limit.
+            - name: KAFKA_HEAP_OPTS
+              value: -Xmx1638m -Xms1638m
+          resources:
+            limits:
+              cpu: 1100m # from podOverrides
+              memory: 2Gi
+            requests:
+              cpu: 300m # from podOverrides
+              memory: 2Gi
+      volumes:
+{%- if tls %}
+        - name: tls-kcat
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/backend.autotls.cert.lifetime: 7d
+        - name: tls-kafka-server
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/backend.autotls.cert.lifetime: 7d
+{%- endif %}
+        - name: tls-kafka-internal
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/backend.autotls.cert.lifetime: 7d
+        - name: log-config
+        - name: listener-broker
+        - name: config
+        - name: log
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+# Owned by the Listener below, so its labels are the listener-operator's. The selector is left out:
+# it carries a `listener.stackable.tech/mnt.<uid>` label that differs on every install.
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-broker-default-bootstrap
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/instance: test-kafka-broker-default-bootstrap
+    app.kubernetes.io/managed-by: listeners.stackable.tech_listener
+    app.kubernetes.io/name: listener
+    app.kubernetes.io/role-group: default
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: listeners.stackable.tech/v1alpha1
+      controller: true
+      kind: Listener
+      name: test-kafka-broker-default-bootstrap
+spec:
+  ports:
+    - name: {{ client_port_name }}
+      port: {{ client_port }}
+      protocol: TCP
+      targetPort: {{ client_port }}
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-broker-default-headless
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/role-group: default
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: kafka.stackable.tech/v1alpha1
+      controller: true
+      kind: KafkaCluster
+      name: test-kafka
+spec:
+  clusterIP: None
+  ports:
+    - name: {{ client_port_name }}
+      port: {{ client_port }}
+      protocol: TCP
+      targetPort: {{ client_port }}
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/role-group: default
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-kafka-broker-default-metrics
+  annotations:
+    prometheus.io/path: /metrics
+    prometheus.io/port: "9606"
+    prometheus.io/scheme: http
+    prometheus.io/scrape: "true"
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/role-group: default
+    prometheus.io/scrape: "true"
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: kafka.stackable.tech/v1alpha1
+      controller: true
+      kind: KafkaCluster
+      name: test-kafka
+spec:
+  clusterIP: None
+  ports:
+    - name: metrics
+      port: 9606
+      protocol: TCP
+      targetPort: 9606
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/role-group: default
+  type: ClusterIP
+---
+apiVersion: listeners.stackable.tech/v1alpha1
+kind: Listener
+metadata:
+  name: test-kafka-broker-default-bootstrap
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/role-group: default
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: kafka.stackable.tech/v1alpha1
+      controller: true
+      kind: KafkaCluster
+      name: test-kafka
+spec:
+  className: cluster-internal
+  ports:
+    - name: {{ client_port_name }}
+      port: {{ client_port }}
+      protocol: TCP
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-kafka-broker
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+    app.kubernetes.io/name: kafka
+  ownerReferences:
+    - apiVersion: kafka.stackable.tech/v1alpha1
+      controller: true
+      kind: KafkaCluster
+      name: test-kafka
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: broker
+      app.kubernetes.io/instance: test-kafka
+      app.kubernetes.io/name: kafka
+status:
+  currentHealthy: 1
+  disruptionsAllowed: 1
+  expectedPods: 1
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: test-kafka-serviceaccount
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+    app.kubernetes.io/name: kafka
+  ownerReferences:
+    - apiVersion: kafka.stackable.tech/v1alpha1
+      controller: true
+      kind: KafkaCluster
+      name: test-kafka
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: test-kafka-rolebinding
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+    app.kubernetes.io/name: kafka
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kafka-clusterrole
+subjects:
+  - kind: ServiceAccount
+    name: test-kafka-serviceaccount
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: log-dirs-test-kafka-broker-default-0
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: 2Gi
+status:
+  phase: Bound
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-kafka
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+    app.kubernetes.io/name: kafka
+    # The image's full version, not the bare product version. A fixed `<version>-stackable0.0.0-dev`
+    # would hold only against a 0.0.0-dev operator.
+    app.kubernetes.io/version:
+      $jig/regex: '{{ dimensions.kafka_version.version | replace(from=".", to="[.]") }}-stackable[0-9].*'
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: kafka.stackable.tech/v1alpha1
+      controller: true
+      kind: KafkaCluster
+      name: test-kafka
+data:
+  $jig/exact: true
+  KAFKA: test-kafka-broker-default-bootstrap.{{ namespace }}.svc.cluster.local:{{ client_port }}
+---
+# What only the rendered config shows. The round trip and the metrics check prove the broker serves,
+# so these are settings that could go wrong without breaking it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  broker.properties:
+    $jig/lines:
+      - compression.type=snappy
+      - controlled.shutdown.enable=true
+      - controller.quorum.election.backoff.max.ms=2000
+      - controller.quorum.fetch.timeout.ms=3000
+      - inter.broker.listener.name=INTERNAL
+      - listener.name.internal.ssl.client.auth=required
+      - listener.security.protocol.map=CLIENT\:{% if tls %}SSL{% else %}PLAINTEXT{% endif %},INTERNAL\:SSL,CONTROLLER\:SSL
+      - listeners=CLIENT\://0.0.0.0\:{{ client_port }},INTERNAL\://0.0.0.0\:19093
+      - log.dirs=/stackable/data/topicdata
+  client.properties:
+    $jig/lines:
+{%- if tls %}
+      - security.protocol=SSL
+      - ssl.truststore.location=/stackable/tls-kafka-server/truststore.p12
+{%- else %}
+      - security.protocol=PLAINTEXT
+{%- endif %}
+  security.properties:
+    $jig/lines:
+      - networkaddress.cache.negative.ttl=0
+      - networkaddress.cache.ttl=30
+---
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=Available]:
+    status: "True"

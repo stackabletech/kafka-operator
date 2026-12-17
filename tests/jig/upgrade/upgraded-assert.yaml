@@ -1,0 +1,30 @@
+# The pods' image proves the upgrade: the StatefulSets' version label changes before any pod is
+# replaced, and their replica counts hold before and after. Readiness then is the new pods'.
+{%- for role in ["broker", "controller"] %}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-kafka-{{ role }}-default-0
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  containers:
+    - name: kafka
+{%- if dimensions.kafka_kraft_version.custom_image %}
+      image: "{{ dimensions.kafka_kraft_version.custom_image }}"
+{%- else %}
+      image:
+        $jig/contains: '/kafka:{{ dimensions.kafka_kraft_version.version }}-stackable'
+{%- endif %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-{{ role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+{%- endfor %}

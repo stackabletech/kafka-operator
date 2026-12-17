@@ -1,0 +1,138 @@
+# A KRaft cluster with Kerberos authentication and OPA authorization lets the principal `developer`
+# do what the policy grants and refuses the rest, also for the topic management the brokers forward
+# to the controllers. Adding a controller and stopping and restarting the whole cluster keep that
+# true.
+dimensions:
+  - kafka_kraft_version
+  - use_opa_tls
+
+tasks:
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: ../krb5-kdc.yaml
+      - manifests: ../kerberos-secretclass.yaml
+
+  - id: install-opa
+    timeout: 5m
+    steps:
+      - manifests: opa.yaml
+
+  - id: install-kafka
+    needs: [install-kdc, install-opa]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  - id: check-opa-url
+    needs: [install-kafka]
+    timeout: 1m
+    steps:
+      - manifests: opa-url-assert.yaml
+
+  - id: kafka-client
+    needs: [install-kafka]
+    timeout: 5m
+    vars:
+      kafka_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-kafka-broker-default
+        field: spec.template.spec.containers[name=kafka].image
+    steps:
+      - manifests: ../kerberos-client.yaml
+
+  - id: check-access
+    needs: [kafka-client]
+    timeout: 5m
+    vars: &bootstrap
+      bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    # `ensure-exists` first: a broker that cannot reach OPA refuses everything, so a refusal only
+    # means something once an allowed request got through.
+    steps: &access-checks
+      - check: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", create, disallowed-topic]}
+        rejected: TopicAuthorizationException
+        control: {args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", delete, test-topic]}
+        rejected: TopicAuthorizationException
+        control: {args: ["{{ vars.bootstrap }}", ensure-exists, test-topic]}
+      - check: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", round-trip, test-topic]}
+      # Not `rejected:`, which needs a non-zero exit: the console producer can exit 0 on a refused
+      # record, so the script reads the refusal from its output.
+      - run: {program: "{{ test_dir }}/kafka_as_developer.sh", pod: access-kafka-0, args: ["{{ vars.bootstrap }}", denied-produce, disallowed-topic]}
+
+  # A new controller starts while the others still run with the old quorum configuration, so they
+  # have to accept it without a restart. A ready pod is not that: it could be an observer.
+  - id: scale-controllers
+    needs: [check-access]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            controllers:
+              roleGroups:
+                default:
+                  replicas: 4
+      - manifests: scaled-assert.yaml
+      - check: {program: "{{ test_dir }}/quorum_voters.sh", pod: test-kafka-controller-default-0, container: kafka, args: ["4"]}
+
+  - id: stop-kafka
+    needs: [scale-controllers]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            clusterOperation:
+              stopped: true
+      - manifests: stopped-assert.yaml
+
+  - id: restart-kafka
+    needs: [stop-kafka]
+    timeout: 15m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            clusterOperation:
+              stopped: false
+      - manifests: restarted-assert.yaml
+
+  - id: check-access-again
+    needs: [restart-kafka]
+    timeout: 5m
+    vars: *bootstrap
+    steps: *access-checks
+
+  # Down to zero while OPA still runs. Teardown deletes everything at once, and brokers left without
+  # OPA log authorization errors.
+  - id: shutdown
+    needs: [check-access-again]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            controllers:
+              roleGroups:
+                default:
+                  replicas: 0
+            brokers:
+              roleGroups:
+                default:
+                  replicas: 0
+      - manifests: shut-down-assert.yaml

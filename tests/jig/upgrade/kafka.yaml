@@ -1,0 +1,91 @@
+{#- Upgrading to the version already running patches nothing, and every later check passes. #}
+{%- if consts.upgrade_from == dimensions.kafka_kraft_version.version %}
+{{ throw(message="upgrade_from is " ~ consts.upgrade_from ~ ", the version this run upgrades to") }}
+{%- endif %}
+{%- set security = dimensions.client_security %}
+{%- if security == "tls_auth" %}
+apiVersion: authentication.stackable.tech/v1alpha1
+kind: AuthenticationClass
+metadata:
+  name: kafka-client-auth-tls-{{ namespace }}
+spec:
+  provider:
+    tls:
+      clientCertSecretClass: kafka-client-auth-tls-{{ namespace }}
+---
+apiVersion: secrets.stackable.tech/v1alpha1
+kind: SecretClass
+metadata:
+  name: kafka-client-auth-tls-{{ namespace }}
+spec:
+  backend:
+    autoTls:
+      ca:
+        secret:
+          name: secret-provisioner-kafka-client-auth-tls-ca
+          namespace: "{{ namespace }}"
+        autoGenerate: true
+---
+{%- endif %}
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ consts.upgrade_from }}"
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    # 3.9.2 defaults to ZooKeeper, and a ZooKeeper-to-KRaft migration is not what this case tests.
+    metadataManager: KRaft
+{%- if security == "tls_auth" %}
+    authentication:
+      - authenticationClass: kafka-client-auth-tls-{{ namespace }}
+{%- endif %}
+    tls:
+      serverSecretClass: {% if security == "tls" %}tls{% else %}null{% endif %}
+  brokers:
+    # KAFKA-19354 (#1082), fixed in Kafka 4.2.0: after a slow start a broker can get stuck fetching
+    # from a follower controller. A fetch timeout above the default 2000 avoids it.
+    configOverrides:
+      broker.properties:
+        controller.quorum.fetch.timeout.ms: "10000"
+    config:
+      gracefulShutdownTimeout: 30s
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+  controllers:
+    config:
+      gracefulShutdownTimeout: 30s
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+{%- for role in ["broker", "controller"] %}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-kafka-{{ role }}-default-0
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  containers:
+    - name: kafka
+      image:
+        $jig/contains: '/kafka:{{ consts.upgrade_from }}-stackable'
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-{{ role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+{%- endfor %}

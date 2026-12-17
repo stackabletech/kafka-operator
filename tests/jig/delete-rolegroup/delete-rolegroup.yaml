@@ -1,0 +1,55 @@
+# Removing a rolegroup removes everything the operator created for it and its bootstrap address in
+# the discovery ConfigMap, and leaves the other rolegroup serving.
+dimensions:
+  - kafka_version
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-kafka
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  # No scale-down before teardown: removing `secondary` already shuts a broker down while ZooKeeper
+  # runs, and teardown force-deletes the pods that are left.
+  - id: remove-rolegroup
+    needs: [install-kafka]
+    timeout: 10m
+    steps:
+      # A merge patch, so `null` deletes the rolegroup and nothing else in the CR changes.
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            brokers:
+              roleGroups:
+                secondary: null
+      - manifests: secondary-gone.yaml
+
+  - id: check-round-trip
+    needs: [remove-rolegroup]
+    timeout: 3m
+    vars:
+      bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    steps:
+      # Both `check:`, so a write the broker is not ready for yet is retried. A repeated write only
+      # adds the record again.
+      - check:
+          program: "{{ test_dir }}/records.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [write, "{{ vars.bootstrap }}", smoke, round trip]
+      - check:
+          program: "{{ test_dir }}/records.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [read, "{{ vars.bootstrap }}", smoke, round trip]

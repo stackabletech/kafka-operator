@@ -1,0 +1,36 @@
+{%- set authentication = dimensions.management_access_authentication %}
+# What each `management_access_authentication` value changes on the agent. The topic it creates
+# proves the credential works, this that it is the one the value asked for.
+#
+# Not asserted: that `anonymous` has no `tls-management-access` volume, since an assertion cannot
+# say a list element is missing. `KAFKA_CLIENT_SECURITY: tls` tells that value apart.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: test-kafka-agent
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      containers[name=agent]:
+        env:
+          - name: KAFKA_CLIENT_SECURITY
+            value: {% if authentication == "anonymous" %}tls{% else %}mutual-tls{% endif %}
+          # The headless Service keeps the agent's traffic within the cluster.
+          - name: KAFKA_BOOTSTRAP_SERVERS
+            value: test-kafka-broker-default-headless.{{ namespace }}.svc.cluster.local:9093
+{%- if authentication == "secret-class" %}
+      volumes:
+        - name: tls-management-access
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/class: client-auth-{{ namespace }}
+{%- elif authentication == "secret" %}
+      volumes:
+        - name: tls-management-access
+          secret:
+            secretName: kafka-agent-credential
+{%- endif %}

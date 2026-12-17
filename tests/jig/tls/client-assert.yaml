@@ -1,0 +1,25 @@
+# What `client_security` changes, for every value, plaintext included.
+{%- set security = dimensions.client_security %}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-kafka
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  $jig/exact: true
+  KAFKA: test-kafka-broker-default-bootstrap.{{ namespace }}.svc.cluster.local:{% if security == "none" %}9092{% else %}9093{% endif %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  broker.properties:
+    $jig/lines:
+      - listener.security.protocol.map=CLIENT\:{% if security == "none" %}PLAINTEXT{% else %}SSL{% endif %},INTERNAL\:SSL,CONTROLLER\:SSL
+{%- if security == "tls_auth" %}
+      - listener.name.client.ssl.client.auth=required
+{%- endif %}

@@ -1,0 +1,43 @@
+# What `client_security` changes. Without it, a mistaken TLS branch would pass as plaintext.
+{%- set security = dimensions.client_security %}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-kafka
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  $jig/exact: true
+  KAFKA: test-kafka-broker-default-bootstrap.{{ namespace }}.svc.cluster.local:{% if security == "none" %}9092{% else %}9093{% endif %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  broker.properties:
+    $jig/lines:
+      - listener.security.protocol.map=CLIENT\:{% if security == "none" %}PLAINTEXT{% else %}SSL{% endif %},INTERNAL\:SSL,CONTROLLER\:SSL
+{%- if security == "tls_auth" %}
+      - listener.name.client.ssl.client.auth=required
+{%- endif %}
+  client.properties: |
+{%- if security == "none" %}
+    security.protocol=PLAINTEXT
+{%- elif security == "tls" %}
+    security.protocol=SSL
+    ssl.truststore.type=PKCS12
+    ssl.truststore.location=/stackable/tls-kafka-server/truststore.p12
+    ssl.truststore.password=
+{%- else %}
+    security.protocol=SSL
+    ssl.client.auth=required
+    ssl.keystore.type=PKCS12
+    ssl.keystore.location=/stackable/tls-kafka-server/keystore.p12
+    ssl.keystore.password=
+    ssl.truststore.type=PKCS12
+    ssl.truststore.location=/stackable/tls-kafka-server/truststore.p12
+    ssl.truststore.password=
+{%- endif %}

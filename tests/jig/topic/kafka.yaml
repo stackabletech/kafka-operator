@@ -1,0 +1,86 @@
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_kraft_version.version }}"
+{%- if dimensions.kafka_kraft_version.custom_image %}
+    custom: "{{ dimensions.kafka_kraft_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    metadataManager: KRaft
+    tls:
+      serverSecretClass: tls
+    managementAccess:
+      enabled: true
+      authentication:
+        userProvided:
+          anonymous: {}
+  controllers:
+    config:
+      gracefulShutdownTimeout: 30s
+    roleGroups:
+      default:
+        replicas: 1
+  brokers:
+    # KAFKA-19354 (#1082), fixed in Kafka 4.2.0: after a slow start a broker can get stuck fetching
+    # from a follower controller. A fetch timeout above the default 2000 avoids it.
+    configOverrides:
+      broker.properties:
+        controller.quorum.fetch.timeout.ms: "10000"
+    config:
+      gracefulShutdownTimeout: 30s
+    roleGroups:
+      default:
+        replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-controller-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+# The operator deploys the topic agent only with management access enabled.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: test-kafka-agent
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: test-kafka-agent
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: test-kafka-agent
+  labels:
+    jig.stackable.tech/assertion: match
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kafka-agent-clusterrole

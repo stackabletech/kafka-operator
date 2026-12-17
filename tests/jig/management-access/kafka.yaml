@@ -1,0 +1,107 @@
+{%- set authentication = dimensions.management_access_authentication %}
+{%- if authentication != "anonymous" %}
+# SecretClasses and AuthenticationClasses are cluster-scoped, so the namespace keeps their names
+# unique between parallel runs.
+apiVersion: secrets.stackable.tech/v1alpha1
+kind: SecretClass
+metadata:
+  name: client-auth-{{ namespace }}
+spec:
+  backend:
+    autoTls:
+      ca:
+        secret:
+          name: client-auth-ca
+          namespace: {{ namespace }}
+        # `secret` brings its own CA, which signed the agent's certificate.
+        autoGenerate: {{ authentication == "secret-class" }}
+---
+apiVersion: authentication.stackable.tech/v1alpha1
+kind: AuthenticationClass
+metadata:
+  name: client-auth-{{ namespace }}
+spec:
+  provider:
+    tls:
+      clientCertSecretClass: client-auth-{{ namespace }}
+---
+{%- endif %}
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaCluster
+metadata:
+  name: test-kafka
+spec:
+  image:
+    productVersion: "{{ dimensions.kafka_kraft_version.version }}"
+{%- if dimensions.kafka_kraft_version.custom_image %}
+    custom: "{{ dimensions.kafka_kraft_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    metadataManager: KRaft
+    tls:
+      serverSecretClass: tls
+{%- if authentication != "anonymous" %}
+    authentication:
+      - authenticationClass: client-auth-{{ namespace }}
+{%- endif %}
+    managementAccess:
+      enabled: true
+      authentication:
+        userProvided:
+{%- if authentication == "anonymous" %}
+          anonymous: {}
+{%- elif authentication == "secret-class" %}
+          tls:
+            secretClassName: client-auth-{{ namespace }}
+{%- else %}
+          tls:
+            secretName: kafka-agent-credential
+{%- endif %}
+  controllers:
+    config:
+      gracefulShutdownTimeout: 30s
+    roleGroups:
+      default:
+        replicas: 1
+  brokers:
+    # KAFKA-19354 (#1082), fixed in Kafka 4.2.0: after a slow start a broker can get stuck fetching
+    # from a follower controller. A fetch timeout above the default 2000 avoids it.
+    configOverrides:
+      broker.properties:
+        controller.quorum.fetch.timeout.ms: "10000"
+    config:
+      gracefulShutdownTimeout: 30s
+    roleGroups:
+      default:
+        replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-broker-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-kafka-controller-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: test-kafka-agent
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1

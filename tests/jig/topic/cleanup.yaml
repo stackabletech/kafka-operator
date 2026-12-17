@@ -1,0 +1,23 @@
+# The agent is removed in the following tasks, after which the operator has to deal with this
+# KafkaTopic on its own.
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaTopic
+metadata:
+  name: cleanup
+spec:
+  clusterRef:
+    name: test-kafka
+  deletionPolicy: Delete
+---
+# While the agent still runs, it creates the topic and adds the finalizer.
+apiVersion: kafka.stackable.tech/v1alpha1
+kind: KafkaTopic
+metadata:
+  name: cleanup
+  labels:
+    jig.stackable.tech/assertion: match
+  finalizers:
+    - kafka.stackable.tech/kafkatopic
+status:
+  conditions[type=Ready]: {status: "True", reason: Available}
+  conditions[type=Synced]: {status: "True", reason: Synced}

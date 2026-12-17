@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Add the `config.containerdebug` field to roles and role groups ([#1081]).
+
 ### Changed
 
 - Getting started guide uses a KRaft cluster instead of ZooKeeper and declares its topic with a
@@ -25,6 +29,7 @@ All notable changes to this project will be documented in this file.
   is now rejected with a reconciliation error ([#1085]).
 
 [#1079]: https://github.com/stackabletech/kafka-operator/pull/1079
+[#1081]: https://github.com/stackabletech/kafka-operator/pull/1081
 [#1085]: https://github.com/stackabletech/kafka-operator/pull/1085
 
 ## [26.11.0] - 2026-11-20

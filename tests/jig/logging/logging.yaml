@@ -1,0 +1,71 @@
+# Broker logs reach a Vector aggregator in the expected shape, for automatic and custom log
+# configuration: the aggregator counts events per pod and container, and every counter has to move.
+#
+# The ZooKeeper-mode case with a Vector agent, so it owns the sidecar assertions in kafka.yaml;
+# `smoke-kraft` holds the KRaft ones. The agent's config is not compared: a wrong source, parse or
+# endpoint stops that pod's events, which the counters catch.
+dimensions:
+  - kafka_version
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-vector-aggregator
+    timeout: 10m
+    steps:
+      - helm:
+          release: kafka-vector-aggregator
+          chart: vector
+          repo: https://helm.vector.dev
+          version: "0.58.0"
+          values: vector-aggregator-values.yaml
+      # `helm:` never waits, so this is the one deadline for the aggregator.
+      - manifests: vector-aggregator-assert.yaml
+
+  - id: prepared-logs
+    steps:
+      - manifests: log-config.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: install-kafka
+    needs: [install-vector-aggregator, prepared-logs, install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  - id: test-helper
+    timeout: 5m
+    steps:
+      - manifests: ../test-helper.yaml
+
+  - id: check-log-aggregation
+    needs: [install-kafka, test-helper]
+    timeout: 5m
+    steps:
+      - check:
+          program: "{{ test_dir }}/test_log_aggregation.py"
+          pod: test-helper-0
+
+  # A controlled shutdown that hangs keeps the pod for its 1800s grace period, which teardown's
+  # force delete would hide.
+  - id: shutdown-brokers
+    needs: [check-log-aggregation]
+    timeout: 5m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            brokers:
+              roleGroups:
+                automatic-log-config:
+                  replicas: 0
+                custom-log-config:
+                  replicas: 0
+      - manifests: brokers-gone.yaml

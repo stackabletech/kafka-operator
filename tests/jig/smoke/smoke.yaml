@@ -1,0 +1,77 @@
+# A ZooKeeper-mode broker comes up as the CR describes, takes a record through the address the
+# discovery ConfigMap publishes, and exports Kafka's metrics. The Vector agent is off: `logging`
+# covers it.
+dimensions:
+  - kafka_version
+  - zookeeper_version
+  - use_client_tls
+
+tasks:
+  - id: setup
+    steps:
+      - manifests: ../limit-range.yaml
+
+  - id: install-zookeeper
+    needs: [setup]
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-kafka
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: kafka.yaml
+
+  - id: check-containerdebug
+    needs: [install-kafka]
+    timeout: 2m
+    steps:
+      # A file inside a running container, which no assertion can reach.
+      - check: |
+          kubectl exec -n {{ namespace }} --container kafka test-kafka-broker-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
+
+  # A broker that answers metadata requests but cannot accept a write would pass everything else.
+  - id: check-round-trip
+    needs: [install-kafka]
+    timeout: 3m
+    vars:
+      bootstrap: {apiVersion: v1, kind: ConfigMap, name: test-kafka, field: data.KAFKA}
+    steps:
+      # Both `check:`, so a write the broker is not ready for yet is retried. A repeated write only
+      # adds the record again.
+      - check:
+          program: "{{ test_dir }}/records.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [write, "{{ vars.bootstrap }}", smoke, round trip]
+      - check:
+          program: "{{ test_dir }}/records.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args: [read, "{{ vars.bootstrap }}", smoke, round trip]
+
+  - id: test-helper
+    needs: [setup]
+    timeout: 5m
+    steps:
+      - manifests: ../test-helper.yaml
+
+  - id: check-metrics
+    # After the round trip, which wrote to the topic whose counter is checked.
+    needs: [check-round-trip, test-helper]
+    timeout: 2m
+    steps:
+      - check:
+          http: http://test-kafka-broker-default-metrics:9606/metrics
+          pod: test-helper-0
+          response:
+            status: 200
+            body:
+              $jig/metric:
+                - name: jmx_scrape_error
+                # `jmx_scrape_error` is the exporter's own metric and is there even when no Kafka
+                # MBean is exported. This counter is Kafka's, and has to be above 0.
+                - name: kafka_server_brokertopicmetrics_messagesin_total
+                  labels: {$jig/exact: true, topic: smoke}
+                  value: {$jig/gt: 0}

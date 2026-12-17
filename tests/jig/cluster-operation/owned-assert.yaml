@@ -1,0 +1,29 @@
+# Every object the sweep deletes, with the labels and owner it selects by. A `delete:` step fails
+# only when it matches nothing, so an object that lost either would otherwise escape unnoticed.
+{%- set owned = [
+    {"apiVersion": "apps/v1", "kind": "StatefulSet", "names": ["test-kafka-broker-default"]},
+    {"apiVersion": "v1", "kind": "ServiceAccount", "names": ["test-kafka-serviceaccount"]},
+    {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "names": ["test-kafka-rolebinding"]},
+    {"apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "names": ["test-kafka-broker"]},
+    {"apiVersion": "v1", "kind": "ConfigMap", "names": ["test-kafka", "test-kafka-broker-default"]},
+    {"apiVersion": "v1", "kind": "Service", "names": ["test-kafka-broker-default-headless", "test-kafka-broker-default-metrics"]},
+    {"apiVersion": "listeners.stackable.tech/v1alpha1", "kind": "Listener", "names": ["test-kafka-broker-default-bootstrap"]},
+] %}
+{%- for group in owned %}
+{%- for name in group.names %}
+---
+apiVersion: {{ group.apiVersion }}
+kind: {{ group.kind }}
+metadata:
+  name: {{ name }}
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-kafka
+    app.kubernetes.io/managed-by: kafka.stackable.tech_kafkacluster
+  ownerReferences:
+    - apiVersion: kafka.stackable.tech/v1alpha1
+      controller: true
+      kind: KafkaCluster
+      name: test-kafka
+{%- endfor %}
+{%- endfor %}
