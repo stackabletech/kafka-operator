@@ -16,6 +16,10 @@ All notable changes to this project will be documented in this file.
 [#1079]: https://github.com/stackabletech/kafka-operator/pull/1079
 [#1081]: https://github.com/stackabletech/kafka-operator/pull/1081
 
+## [26.7.1] - 2026-12-16
+
+This release only contains dependency updates.
+
 ## [26.11.0] - 2026-11-20
 
 ### Fixed
