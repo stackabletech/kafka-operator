@@ -68,7 +68,11 @@ pub(crate) mod validate;
 pub use stackable_operator::v2::types::operator::{RoleGroupName, RoleName};
 
 use crate::{
-    controller::{apply::Applier, security::ValidatedKafkaSecurity, update_status::update_status},
+    controller::{
+        apply::Applier,
+        security::ValidatedKafkaSecurity,
+        update_status::{update_status, update_status_after_error},
+    },
     crd::{
         APP_NAME, KAFKA_OPERATOR_NAME, KafkaPodDescriptor, MetadataManager,
         authorization::KafkaAuthorizationConfig,
@@ -575,50 +579,66 @@ pub async fn reconcile_kafka(
         return Ok(Action::await_change());
     }
 
-    let kafka = kafka
-        .0
-        .as_ref()
-        .map_err(error_boundary::InvalidObject::clone)
-        .context(InvalidKafkaClusterSnafu)?;
-
     let client = &ctx.client;
 
-    // dereference (client required)
-    let dereferenced_objects = dereference::dereference(client, kafka)
-        .await
-        .context(DereferenceSnafu)?;
+    // The steps which can fail are run in a block, so that `?` leaves only the block and the
+    // status is still updated afterwards.
+    let result: Result<(&v1alpha1::KafkaCluster, KubernetesResources<Applied>)> = async {
+        let kafka = kafka
+            .0
+            .as_ref()
+            .map_err(error_boundary::InvalidObject::clone)
+            .context(InvalidKafkaClusterSnafu)?;
 
-    // validate (no client required)
-    let validated_cluster = validate::validate(
-        kafka,
-        dereferenced_objects,
-        &ctx.operator_environment,
-        ctx.operator_image.as_deref(),
-    )
-    .context(ValidateClusterSnafu)?;
+        // dereference (client required)
+        let dereferenced_objects = dereference::dereference(client, kafka)
+            .await
+            .context(DereferenceSnafu)?;
 
-    tracing::debug!(
-        kerberos_enabled = validated_cluster.cluster_config.kafka_security.has_kerberos_enabled(),
-        kerberos_secret_class = ?validated_cluster.cluster_config.kafka_security.kerberos_secret_class(),
-        tls_enabled = validated_cluster.cluster_config.kafka_security.tls_enabled(),
-        tls_client_authentication_class = ?validated_cluster.cluster_config.kafka_security.tls_client_authentication_class(),
-        "The following security settings are used"
-    );
+        // validate (no client required)
+        let validated_cluster = validate::validate(
+            kafka,
+            dereferenced_objects,
+            &ctx.operator_environment,
+            ctx.operator_image.as_deref(),
+        )
+        .context(ValidateClusterSnafu)?;
 
-    // build (no client required)
-    let resources = build::build(&validated_cluster).context(BuildResourcesSnafu)?;
+        tracing::debug!(
+            kerberos_enabled = validated_cluster.cluster_config.kafka_security.has_kerberos_enabled(),
+            kerberos_secret_class = ?validated_cluster.cluster_config.kafka_security.kerberos_secret_class(),
+            tls_enabled = validated_cluster.cluster_config.kafka_security.tls_enabled(),
+            tls_client_authentication_class = ?validated_cluster.cluster_config.kafka_security.tls_client_authentication_class(),
+            "The following security settings are used"
+        );
 
-    // apply (client required)
-    let applier = Applier::new(
-        client,
-        &validated_cluster,
-        ClusterResourceApplyStrategy::from(&kafka.spec.cluster_operation),
-        &kafka.spec.object_overrides,
-    );
-    let applied = applier
-        .apply(resources)
-        .await
-        .context(ApplyResourcesSnafu)?;
+        // build (no client required)
+        let resources = build::build(&validated_cluster).context(BuildResourcesSnafu)?;
+
+        // apply (client required)
+        let applier = Applier::new(
+            client,
+            &validated_cluster,
+            ClusterResourceApplyStrategy::from(&kafka.spec.cluster_operation),
+            &kafka.spec.object_overrides,
+        );
+        let applied = applier
+            .apply(resources)
+            .await
+            .context(ApplyResourcesSnafu)?;
+
+        Ok((kafka, applied))
+    }
+    .await;
+
+    let (kafka, applied) = match result {
+        Ok((kafka, applied)) => (kafka, applied),
+        Err(error) => {
+            // update status (client required)
+            update_status_after_error(client, &kafka).await;
+            return Err(error);
+        }
+    };
 
     // update status (client required)
     update_status(client, kafka, applied)
