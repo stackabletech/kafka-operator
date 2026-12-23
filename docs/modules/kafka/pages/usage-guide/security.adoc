@@ -175,6 +175,11 @@ No client-side configuration is needed to switch between them: whichever address
 To make this work, a kerberized cluster exposes an additional Kafka listener, container port and `Listener` port for the bootstrap address.
 These exist only when Kerberos is enabled; without it, clients reach brokers over the client listener alone.
 
+WARNING: If the `brokerListenerClass` or the `bootstrapListenerClass` is a ListenerClass of type `NodePort` (such as `external-unstable`, and depending on the listener-operator preset also `external-stable`), the corresponding address is an address of the Kubernetes node, and the broker keytabs contain principals such as `kafka/<node IP>@<REALM>`.
+Every Pod that runs on the same node and can use a SecretClass for the same realm receives the same keys for these principals independent of the Namespace.
+If this is not acceptable, use ListenerClasses whose addresses are not shared between Pods (for example of type `LoadBalancer`) or a separate Kerberos realm for each group of Namespaces that do not trust each other.
+See xref:secret-operator:secretclass.adoc#kerberos-shared-principals[Principals shared between Namespaces] for details.
+
 ===== Bootstrap address and ports
 
 The bootstrap address is published in the xref:reference/discovery.adoc[discovery ConfigMap] under the `KAFKA` key, read from the ingress addresses of the Stackable bootstrap `Listener`.
