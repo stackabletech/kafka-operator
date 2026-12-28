@@ -121,7 +121,7 @@ fn build_status(
     };
 
     KafkaClusterStatus {
-        conditions: build_cluster_conditions(kafka, Some(stateful_sets)),
+        conditions: build_cluster_conditions(kafka, stateful_sets),
         observed_generation: kafka.metadata.generation,
         reconciled_by_operator_version,
         kraft_bootstrap_controller_node_id: kraft_bootstrap_controller
@@ -131,10 +131,10 @@ fn build_status(
 
 fn build_cluster_conditions(
     kafka: &v1alpha1::KafkaCluster,
-    stateful_sets: Option<Vec<StatefulSet>>,
+    stateful_sets: Vec<StatefulSet>,
 ) -> Vec<ClusterCondition> {
     // The brokers and controllers run in StatefulSets.
-    let ss_cond_builder = StatefulSetConditionBuilder::from_stateful_sets(stateful_sets);
+    let ss_cond_builder = StatefulSetConditionBuilder::from_stateful_sets(Some(stateful_sets));
 
     let cluster_operation_cond_builder =
         ClusterOperationsConditionBuilder::new(&kafka.spec.cluster_operation);
@@ -293,12 +293,11 @@ mod tests {
     }
 
     #[rstest]
-    #[case::available(Some(vec![stateful_set(3, 3)]), ClusterConditionStatus::True)]
-    #[case::replicas_missing(Some(vec![stateful_set(3, 2)]), ClusterConditionStatus::False)]
-    #[case::no_stateful_sets(Some(vec![]), ClusterConditionStatus::False)]
-    #[case::unknown(None, ClusterConditionStatus::Unknown)]
+    #[case::available(vec![stateful_set(3, 3)], ClusterConditionStatus::True)]
+    #[case::replicas_missing(vec![stateful_set(3, 2)], ClusterConditionStatus::False)]
+    #[case::no_stateful_sets(vec![], ClusterConditionStatus::False)]
     fn availability_is_derived_from_the_stateful_sets(
-        #[case] stateful_sets: Option<Vec<StatefulSet>>,
+        #[case] stateful_sets: Vec<StatefulSet>,
         #[case] expected_status: ClusterConditionStatus,
     ) {
         let conditions = build_cluster_conditions(&kafka(1), stateful_sets);
@@ -314,7 +313,7 @@ mod tests {
         let mut kafka = kafka(1);
         kafka.spec.cluster_operation.reconciliation_paused = true;
 
-        let conditions = build_cluster_conditions(&kafka, Some(vec![stateful_set(3, 3)]));
+        let conditions = build_cluster_conditions(&kafka, vec![stateful_set(3, 3)]);
 
         assert_eq!(
             ClusterConditionStatus::True,
