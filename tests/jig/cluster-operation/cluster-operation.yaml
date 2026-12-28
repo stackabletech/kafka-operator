@@ -1,6 +1,7 @@
 # Walks the cluster through running -> stopped -> paused -> running, then deletes every object the
 # operator owns and requires each back. A record written before the stop has to read back after
 # both, because `readyReplicas` also holds for a broker that lost its log directory.
+# At the end, a reconciliation is made to fail and to recover.
 dimensions:
   - kafka_version: last
   - zookeeper_version: last
@@ -142,6 +143,61 @@ tasks:
       # Through the headless Service: listener-operator selects a Listener's pods by its UID, so the
       # recreated bootstrap Listener has no endpoints until the pod restarts. That is a product
       # defect this case does not assert.
+      - check:
+          program: "{{ test_dir }}/records.sh"
+          pod: test-kafka-broker-default-0
+          container: kafka
+          args:
+            - read
+            - test-kafka-broker-default-headless.{{ namespace }}.svc.cluster.local:9093
+            - records
+            - written before the stop
+
+  # An AuthenticationClass which does not exist lets every reconciliation fail in the dereference
+  # step. The Pods keep running, because nothing is applied.
+  #
+  # The pause is only there to give the failed reconciliation a status change to assert on.
+  - id: fail-reconciliation
+    needs: [delete-owned-resources]
+    timeout: 5m
+    vars:
+      applied_generation:
+        apiVersion: kafka.stackable.tech/v1alpha1
+        kind: KafkaCluster
+        name: test-kafka
+        field: status.observedGeneration
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            clusterConfig:
+              authentication:
+                - authenticationClass: missing-authentication-class
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: true
+      - manifests: failed-assert.yaml
+
+  - id: fix-reconciliation
+    needs: [fail-reconciliation]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: kafka.stackable.tech/v1alpha1
+          kind: KafkaCluster
+          metadata:
+            name: test-kafka
+          spec:
+            clusterConfig:
+              authentication: []
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: false
+      - manifests: reconciled-assert.yaml
+      # Through the headless Service, as in delete-owned-resources.
       - check:
           program: "{{ test_dir }}/records.sh"
           pod: test-kafka-broker-default-0
